@@ -945,6 +945,28 @@ the texture and the button falls through to OCR. Cropped to the code itself —
 which is what a capture of a code is — it reads fine.
 
 
+### The clipboard is opened in exactly two places
+
+`OpenClipboardRetry` and `SetClipboardText` in `Capture.cpp` are the only two
+functions that may open the clipboard, and every other call site goes through
+them. One `OpenClipboard` attempt fails often enough to matter — a clipboard
+manager or Remote Desktop holds it for a few milliseconds after a copy — and the
+old code answered that by silently doing nothing and still saying "copied".
+`SetClipboardText` returns whether the text really landed, so a toast is only
+shown for a copy that happened, and it frees the block when `SetClipboardData`
+refuses it (the clipboard takes ownership only on success). Adding a new copy
+path means calling it, not writing the block again.
+
+### Settings are written as a diff, not as a file
+
+`SaveSettings` writes through `PutIni`, which remembers what each key last held
+and calls `WritePrivateProfileStringW` only when the value differs. Every INI
+write rewrites the whole file, so the old code's ~130 writes per save cost
+300–420 ms — the reason the overlay saves after `DestroyWindow`. `PutIni` seeds
+itself from the file the first time it sees a key (reads do not rewrite), so
+there is no separate load step to keep in step. A new setting is one more
+`PutIni` line, and a save that changes nothing writes nothing.
+
 ### Don't commit build output
 
 `.gitignore` covers `build/`, `*.exe`, `*.lib`, `*.res`, `*.obj`, `*.pdb`.
@@ -994,6 +1016,14 @@ megabyte of media is a megabyte on every future clone.
 10. In a custom-area session, click Copy, Pin, Quick save, Extract text or QR code
     and Close: the overlay should leave on the click, with the toast, pin or file
     following a moment later — no frozen toolbar in between.
+11. Hold the clipboard from another tool (a clipboard manager, or a second
+    PepperSnap copy on a text field) and press Copy or *Extract text or QR code*:
+    the app should retry briefly, and if it still cannot copy it must say
+    `Couldn't copy` rather than `Copied`. With "Also save copied text" on, the
+    `.txt` must appear even then.
+12. Change one option, save, and quit; then open `settings.ini` and confirm only
+    that one value changed — `SaveSettings` writes the keys whose value differs,
+    not the whole file.
 
 ## Release
 
