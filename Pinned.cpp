@@ -1012,6 +1012,55 @@ static void UpdatePinnedSnapModeFromPosition(PinnedWindowData* d, HMONITOR hExpl
     }
 }
 
+// Re-layout after a pin's size changed, restart the interactive-quality timer,
+// refresh what is under the cursor, and repaint. The three places that change a
+// pin's scale or position end with these same forty lines, including which of the
+// size box, the percent box and the reset button the pointer is over.
+static void FinishPinnedResize(HWND hWnd, PinnedWindowData* data, int imgW, int imgH) {
+    bool fastInteractive = ((long long)imgW * (long long)imgH > 960LL * 540LL);
+    EnsurePinnedWindowCache(data, imgW, imgH, !fastInteractive);
+
+    UpdatePinnedWindowLayout(hWnd, data, true);
+    if (hWnd) {
+        if (fastInteractive) {
+            SetTimer(hWnd, 1, 110, nullptr);
+        } else {
+            KillTimer(hWnd, 1);
+        }
+        POINT cur;
+        if (GetCursorPos(&cur) && ScreenToClient(hWnd, &cur)) {
+            int newHover = -1;
+            for (const auto& b : data->buttons) {
+                if (PtInRect(&b.rect, cur)) {
+                    newHover = b.id;
+                    break;
+                }
+            }
+            data->hoveredBtnId = newHover;
+            data->hoveredSizeBox = (newHover == -1 && PtInRect(&data->sizeBoxRect, cur) != FALSE);
+            data->hoveredPctBox  = (newHover == -1 && !data->hoveredSizeBox && PtInRect(&data->pctBoxRect, cur) != FALSE);
+            data->hoveredPctResetBtn = (newHover == -1 && !data->hoveredSizeBox && !data->hoveredPctBox && PtInRect(&data->pctResetBtnRect, cur) != FALSE);
+            SetCursor(LoadCursorW(nullptr, (data->hoveredSizeBox || data->hoveredPctBox) ? IDC_IBEAM : ((newHover != -1 || data->hoveredPctResetBtn) ? IDC_HAND : IDC_SIZEALL)));
+            if (newHover != -1) {
+                for (const auto& b : data->buttons) {
+                    if (b.id == newHover) {
+                        ShowPinnedBubbleTooltip(hWnd, b);
+                        break;
+                    }
+                }
+            } else if (data->hoveredPctResetBtn) {
+                DockButton fakeTip;
+                fakeTip.rect = data->pctResetBtnRect;
+                fakeTip.tooltip = L"Set to 100%";
+                ShowPinnedBubbleTooltip(hWnd, fakeTip);
+            } else {
+                HidePinnedBubbleTooltip();
+            }
+        }
+        RenderPinnedLayeredWindow(hWnd, data);
+    }
+}
+
 static void SetPinnedWindowExactScale(HWND hWnd, PinnedWindowData* data, float targetScale, bool useCursorAnchorWhenUnsnapped = false, const POINT* pCursorScreenPt = nullptr) {
     if (!data || !data->bmp) return;
     int oldImgW = 32, oldImgH = 32;
@@ -1123,48 +1172,7 @@ static void SetPinnedWindowExactScale(HWND hWnd, PinnedWindowData* data, float t
         }
     }
 
-    bool fastInteractive = ((long long)imgW * (long long)imgH > 960LL * 540LL);
-    EnsurePinnedWindowCache(data, imgW, imgH, !fastInteractive);
-
-    UpdatePinnedWindowLayout(hWnd, data, true);
-    if (hWnd) {
-        if (fastInteractive) {
-            SetTimer(hWnd, 1, 110, nullptr);
-        } else {
-            KillTimer(hWnd, 1);
-        }
-        POINT cur;
-        if (GetCursorPos(&cur) && ScreenToClient(hWnd, &cur)) {
-            int newHover = -1;
-            for (const auto& b : data->buttons) {
-                if (PtInRect(&b.rect, cur)) {
-                    newHover = b.id;
-                    break;
-                }
-            }
-            data->hoveredBtnId = newHover;
-            data->hoveredSizeBox = (newHover == -1 && PtInRect(&data->sizeBoxRect, cur) != FALSE);
-            data->hoveredPctBox  = (newHover == -1 && !data->hoveredSizeBox && PtInRect(&data->pctBoxRect, cur) != FALSE);
-            data->hoveredPctResetBtn = (newHover == -1 && !data->hoveredSizeBox && !data->hoveredPctBox && PtInRect(&data->pctResetBtnRect, cur) != FALSE);
-            SetCursor(LoadCursorW(nullptr, (data->hoveredSizeBox || data->hoveredPctBox) ? IDC_IBEAM : ((newHover != -1 || data->hoveredPctResetBtn) ? IDC_HAND : IDC_SIZEALL)));
-            if (newHover != -1) {
-                for (const auto& b : data->buttons) {
-                    if (b.id == newHover) {
-                        ShowPinnedBubbleTooltip(hWnd, b);
-                        break;
-                    }
-                }
-            } else if (data->hoveredPctResetBtn) {
-                DockButton fakeTip;
-                fakeTip.rect = data->pctResetBtnRect;
-                fakeTip.tooltip = L"Set to 100%";
-                ShowPinnedBubbleTooltip(hWnd, fakeTip);
-            } else {
-                HidePinnedBubbleTooltip();
-            }
-        }
-        RenderPinnedLayeredWindow(hWnd, data);
-    }
+    FinishPinnedResize(hWnd, data, imgW, imgH);
 }
 
 static void ApplyPinnedWindowZoom(HWND hWnd, PinnedWindowData* data, float factor, bool resetToOriginal = false, bool useCursorAnchorWhenUnsnapped = false, const POINT* pCursorScreenPt = nullptr) {
@@ -1244,48 +1252,7 @@ static void ResetPinnedWindowSizeAndPosition(HWND hWnd, PinnedWindowData* data) 
 
     int imgW = 32, imgH = 32;
     GetPinnedScaledDims(data, imgW, imgH);
-    bool fastInteractive = ((long long)imgW * (long long)imgH > 960LL * 540LL);
-    EnsurePinnedWindowCache(data, imgW, imgH, !fastInteractive);
-
-    UpdatePinnedWindowLayout(hWnd, data, true);
-    if (hWnd) {
-        if (fastInteractive) {
-            SetTimer(hWnd, 1, 110, nullptr);
-        } else {
-            KillTimer(hWnd, 1);
-        }
-        POINT cur;
-        if (GetCursorPos(&cur) && ScreenToClient(hWnd, &cur)) {
-            int newHover = -1;
-            for (const auto& b : data->buttons) {
-                if (PtInRect(&b.rect, cur)) {
-                    newHover = b.id;
-                    break;
-                }
-            }
-            data->hoveredBtnId = newHover;
-            data->hoveredSizeBox = (newHover == -1 && PtInRect(&data->sizeBoxRect, cur) != FALSE);
-            data->hoveredPctBox  = (newHover == -1 && !data->hoveredSizeBox && PtInRect(&data->pctBoxRect, cur) != FALSE);
-            data->hoveredPctResetBtn = (newHover == -1 && !data->hoveredSizeBox && !data->hoveredPctBox && PtInRect(&data->pctResetBtnRect, cur) != FALSE);
-            SetCursor(LoadCursorW(nullptr, (data->hoveredSizeBox || data->hoveredPctBox) ? IDC_IBEAM : ((newHover != -1 || data->hoveredPctResetBtn) ? IDC_HAND : IDC_SIZEALL)));
-            if (newHover != -1) {
-                for (const auto& b : data->buttons) {
-                    if (b.id == newHover) {
-                        ShowPinnedBubbleTooltip(hWnd, b);
-                        break;
-                    }
-                }
-            } else if (data->hoveredPctResetBtn) {
-                DockButton fakeTip;
-                fakeTip.rect = data->pctResetBtnRect;
-                fakeTip.tooltip = L"Set to 100%";
-                ShowPinnedBubbleTooltip(hWnd, fakeTip);
-            } else {
-                HidePinnedBubbleTooltip();
-            }
-        }
-        RenderPinnedLayeredWindow(hWnd, data);
-    }
+    FinishPinnedResize(hWnd, data, imgW, imgH);
 }
 
 static void CancelPinnedInlineEdits(PinnedWindowData* data) {
