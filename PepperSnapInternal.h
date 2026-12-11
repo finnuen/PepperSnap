@@ -1082,3 +1082,45 @@ struct ScopedHandle {
     ScopedHandle& operator=(const ScopedHandle&) = delete;
     operator HANDLE() const { return h; }
 };
+
+// GDI has no ownership at all, and the code pairs its handles by hand - 17
+// CreateCompatibleDC/DeleteDC, 18 GetDC/ReleaseDC and 9 CreateDIBSection blocks.
+// No leak was found, which is exactly why these exist: an early return added to
+// one of those functions later would leak, and nothing would say so.
+struct ScopedScreenDC {
+    HDC dc = nullptr;
+    ScopedScreenDC() : dc(GetDC(nullptr)) {}
+    ~ScopedScreenDC() { if (dc) ReleaseDC(nullptr, dc); }
+    ScopedScreenDC(const ScopedScreenDC&) = delete;
+    ScopedScreenDC& operator=(const ScopedScreenDC&) = delete;
+    operator HDC() const { return dc; }
+};
+
+struct ScopedMemDC {
+    HDC dc = nullptr;
+    explicit ScopedMemDC(HDC ref) : dc(CreateCompatibleDC(ref)) {}
+    ~ScopedMemDC() { if (dc) DeleteDC(dc); }
+    ScopedMemDC(const ScopedMemDC&) = delete;
+    ScopedMemDC& operator=(const ScopedMemDC&) = delete;
+    operator HDC() const { return dc; }
+};
+
+template <typename H>
+struct ScopedGdiObject {
+    H h = nullptr;
+    ScopedGdiObject() = default;
+    explicit ScopedGdiObject(H v) : h(v) {}
+    ~ScopedGdiObject() { if (h) DeleteObject(h); }
+    ScopedGdiObject(const ScopedGdiObject&) = delete;
+    ScopedGdiObject& operator=(const ScopedGdiObject&) = delete;
+    H release() { H t = h; h = nullptr; return t; }
+    operator H() const { return h; }
+};
+
+// The 32-bit top-down DIB that every one of those blocks builds by hand.
+HBITMAP CreateDib32(HDC reference, int width, int height, void** bits);
+
+// The alpha fix-up half of the layered-window path: a pixel with no alpha but
+// with colour is given `alpha` and premultiplied. `alpha` is 248 for the bubbles,
+// which is the value they were tuned with.
+void FixAlphaAndPremultiply(DWORD* pixels, size_t count, DWORD alpha = 248);

@@ -190,7 +190,7 @@ static void ShowPinBubble(const PinBubbleSpec& spec) {
     }
     if (!g_hPinTooltipWnd) return;
 
-    HDC hScreen = GetDC(nullptr);
+    ScopedScreenDC hScreen;
     if (!hScreen) return;
 
     FontFamily ff(L"Segoe UI");
@@ -223,16 +223,9 @@ static void ShowPinBubble(const PinBubbleSpec& spec) {
     int winY = placeBelow ? spec.belowTopY : (spec.aboveBottomY - totalH);
     float localMidX = (float)std::max(10, std::min(totalW - 10, spec.anchorX - winX));
 
-    BITMAPINFO bmi = {0};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = totalW;
-    bmi.bmiHeader.biHeight = -totalH;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
     void* pvBits = nullptr;
-    HDC memDC = CreateCompatibleDC(hScreen);
-    HBITMAP hBmp = CreateDIBSection(hScreen, &bmi, DIB_RGB_COLORS, &pvBits, nullptr, 0);
+    ScopedMemDC memDC(hScreen);
+    ScopedGdiObject<HBITMAP> hBmp(CreateDib32(hScreen, totalW, totalH, &pvBits));
     if (memDC && hBmp && pvBits) {
         HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
         memset(pvBits, 0, (size_t)totalW * (size_t)totalH * sizeof(DWORD));
@@ -275,17 +268,7 @@ static void ShowPinBubble(const PinBubbleSpec& spec) {
             }
         }
         GdiFlush();
-        DWORD* pxBuf = (DWORD*)pvBits;
-        size_t totalPx = (size_t)totalW * (size_t)totalH;
-        for (size_t idx = 0; idx < totalPx; ++idx) {
-            DWORD p = pxBuf[idx];
-            if ((p >> 24) == 0 && (p & 0x00FFFFFFu) != 0) {
-                DWORD rCh = ((p >> 16) & 0xFFu) * 248u / 255u;
-                DWORD gCh = ((p >> 8) & 0xFFu) * 248u / 255u;
-                DWORD bCh = (p & 0xFFu) * 248u / 255u;
-                pxBuf[idx] = (248u << 24) | (rCh << 16) | (gCh << 8) | bCh;
-            }
-        }
+        FixAlphaAndPremultiply((DWORD*)pvBits, (size_t)totalW * (size_t)totalH);
 
         POINT ptSrc = { 0, 0 };
         POINT ptDst = { winX, winY };
@@ -296,9 +279,6 @@ static void ShowPinBubble(const PinBubbleSpec& spec) {
 
         SelectObject(memDC, oldBmp);
     }
-    if (hBmp) DeleteObject(hBmp);
-    if (memDC) DeleteDC(memDC);
-    ReleaseDC(nullptr, hScreen);
 }
 
 void ShowPinnedBubbleTooltip(HWND hPinWnd, const DockButton& b) {

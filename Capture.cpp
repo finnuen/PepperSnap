@@ -605,6 +605,29 @@ bool SetClipboardText(HWND owner, const std::wstring& text) {
     return ok;
 }
 
+HBITMAP CreateDib32(HDC reference, int width, int height, void** bits) {
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height;   // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    return CreateDIBSection(reference, &bmi, DIB_RGB_COLORS, bits, nullptr, 0);
+}
+
+void FixAlphaAndPremultiply(DWORD* pixels, size_t count, DWORD alpha) {
+    for (size_t i = 0; i < count; ++i) {
+        DWORD p = pixels[i];
+        if ((p >> 24) == 0 && (p & 0x00FFFFFFu) != 0) {
+            const DWORD r = ((p >> 16) & 0xFFu) * alpha / 255u;
+            const DWORD g = ((p >> 8) & 0xFFu) * alpha / 255u;
+            const DWORD b = (p & 0xFFu) * alpha / 255u;
+            pixels[i] = (alpha << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 bool PepperSnapDaemon::CopyBitmapToClipboard(Bitmap* bmp) {
     if (!bmp) return false;
     int bw = (int)bmp->GetWidth();
