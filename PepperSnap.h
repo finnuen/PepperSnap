@@ -24,6 +24,11 @@
 #include <wininet.h>
 #include <gdiplus.h>
 
+// Shared state that more than one thread touches lives in std::atomic members
+// (see the threading rule in AGENTS.md). <atomic> is here because the daemon's
+// declaration is what needs it.
+#include <atomic>
+
 #if defined(_MSC_VER)
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "windowscodecs.lib")

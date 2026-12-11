@@ -85,7 +85,9 @@ public:
     UpdateCheckInterval updateInterval = UpdateCheckInterval::EveryDay;
     long long lastUpdateCheckTime = 0;
     std::wstring updateGithubRepo = DEFAULT_GITHUB_REPO;
-    bool isCheckingUpdate = false;
+    // Read from the update worker and written from the UI thread, so it is atomic.
+    // The worker no longer reads updateGithubRepo at all (see UpdateCheckJob).
+    std::atomic<bool> isCheckingUpdate{false};
 
     // Custom Global Hotkey Bindings (Defaults: Ctrl+PrtScn, Shift+PrtScn, Ctrl+Shift+PrtScn, Shift+Alt+PrtScn, Alt+PrtScn)
     HotkeyBinding hkRegionSnip{ MOD_CONTROL, VK_SNAPSHOT };

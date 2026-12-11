@@ -138,6 +138,13 @@ struct UpdateCheckPayload {
     std::wstring releaseUrl;
 };
 
+// Everything the update worker needs is copied into this on the UI thread, so
+// the worker never reads a daemon member that the UI thread can rewrite mid-read.
+struct UpdateCheckJob {
+    bool manual = false;
+    std::wstring repo;
+};
+
 long long PepperSnapDaemon::GetUpdateIntervalSeconds(UpdateCheckInterval iv) {
     switch (iv) {
         case UpdateCheckInterval::EveryDay:    return 86400LL;        // 1 day
@@ -389,13 +396,14 @@ struct ScopedWinInetHandle {
 };
 
 static DWORD WINAPI UpdateCheckWorkerThread(LPVOID lpParam) {
-    bool manual = (lpParam != nullptr);
+    std::unique_ptr<UpdateCheckJob> job(static_cast<UpdateCheckJob*>(lpParam));
+    const bool manual = job && job->manual;
     std::unique_ptr<UpdateCheckPayload> result(new UpdateCheckPayload());
     result->manualTrigger = manual;
     result->networkSuccess = false;
 
-    std::wstring repo = IsValidGithubRepoSlug(g_Daemon.updateGithubRepo)
-        ? g_Daemon.updateGithubRepo
+    const std::wstring repo = (job && !job->repo.empty())
+        ? job->repo
         : std::wstring(PepperSnapDaemon::DEFAULT_GITHUB_REPO);
     std::wstring apiUrl = L"https://api.github.com/repos/" + repo + L"/releases/latest";
     std::wstring fallbackHtmlUrl = L"https://github.com/" + repo + L"/releases/latest";
@@ -410,6 +418,12 @@ static DWORD WINAPI UpdateCheckWorkerThread(LPVOID lpParam) {
         INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0
     ));
     if (hInet) {
+        // WinInet's defaults are long enough that a dead network pins this worker
+        // for minutes; ten seconds is generous for one small JSON page.
+        DWORD timeoutMs = 10000;
+        InternetSetOptionW(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
+        InternetSetOptionW(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
+        InternetSetOptionW(hInet, INTERNET_OPTION_SEND_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
         {
             ScopedWinInetHandle hUrl(InternetOpenUrlW(
                 hInet, apiUrl.c_str(), uaHdr.c_str(), (DWORD)-1L,
@@ -481,8 +495,16 @@ static DWORD WINAPI UpdateCheckWorkerThread(LPVOID lpParam) {
 void PepperSnapDaemon::CheckForUpdatesAsync(bool manualUserTrigger) {
     if (isCheckingUpdate) return;
     isCheckingUpdate = true;
-    HANDLE hThread = CreateThread(nullptr, 0, UpdateCheckWorkerThread, manualUserTrigger ? (LPVOID)1 : nullptr, 0, nullptr);
+
+    std::unique_ptr<UpdateCheckJob> job(new UpdateCheckJob());
+    job->manual = manualUserTrigger;
+    job->repo = IsValidGithubRepoSlug(updateGithubRepo)
+        ? updateGithubRepo
+        : std::wstring(DEFAULT_GITHUB_REPO);
+
+    HANDLE hThread = CreateThread(nullptr, 0, UpdateCheckWorkerThread, job.get(), 0, nullptr);
     if (hThread) {
+        job.release();   // the worker owns it now
         CloseHandle(hThread);
     } else {
         isCheckingUpdate = false;
