@@ -342,20 +342,7 @@ void PepperSnapDaemon::PublishExtractedText(const std::wstring& text, const std:
                                            const wchar_t* toastTitle) {
     if (text.empty()) return;
 
-    if (OpenClipboard(hTrayWnd)) {
-        EmptyClipboard();
-        size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (hMem) {
-            wchar_t* dst = (wchar_t*)GlobalLock(hMem);
-            if (dst) {
-                memcpy(dst, text.c_str(), bytes);
-                GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
-            }
-        }
-        CloseClipboard();
-    }
+    const bool copied = SetClipboardText(hTrayWnd, text);
 
     std::wstring savedNote;
     if (alsoSaveOcrText) {
@@ -373,6 +360,14 @@ void PepperSnapDaemon::PublishExtractedText(const std::wstring& text, const std:
             lastSavedFilePath = full;
             savedNote = L"\nSaved to: " + full;
         }
+    }
+
+    // A busy clipboard is the one failure worth telling the user about: the text
+    // was extracted, so silence here would look like the button did nothing. The
+    // .txt above is written either way - the extraction itself succeeded.
+    if (!copied) {
+        ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again." + savedNote);
+        return;
     }
 
     std::wstring preview = text;

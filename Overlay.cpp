@@ -1426,24 +1426,12 @@ void PepperSnapDaemon::ApplyTextBoxKeyDown(WPARAM wParam, bool ctrl, bool shift,
             size_t s0 = std::min(textCaretPos, textSelAnchor);
             size_t s1 = std::max(textCaretPos, textSelAnchor);
             std::wstring sub = text.substr(s0, s1 - s0);
-            if (OpenClipboard(hWnd)) {
-                EmptyClipboard();
-                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (sub.size() + 1) * sizeof(wchar_t));
-                if (hMem) {
-                    wchar_t* dst = (wchar_t*)GlobalLock(hMem);
-                    if (dst) {
-                        memcpy(dst, sub.c_str(), (sub.size() + 1) * sizeof(wchar_t));
-                        GlobalUnlock(hMem);
-                        SetClipboardData(CF_UNICODETEXT, hMem);
-                    }
-                }
-                CloseClipboard();
-            }
+            SetClipboardText(hWnd, sub);
             if (wParam == 'X') deleteSelection();
             return;
         }
         if (wParam == 'V') {
-            if (OpenClipboard(hWnd)) {
+            if (OpenClipboardRetry(hWnd)) {
                 HANDLE hData = GetClipboardData(CF_UNICODETEXT);
                 if (hData) {
                     const wchar_t* psz = (const wchar_t*)GlobalLock(hData);
@@ -2016,23 +2004,11 @@ void PepperSnapDaemon::ApplyInlineEditKeyDown(
             size_t s0 = std::min(caret, anchor);
             size_t s1 = std::max(caret, anchor);
             std::wstring sub = text.substr(s0, s1 - s0);
-            if (OpenClipboard(hWnd)) {
-                EmptyClipboard();
-                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (sub.size() + 1) * sizeof(wchar_t));
-                if (hMem) {
-                    wchar_t* dst = (wchar_t*)GlobalLock(hMem);
-                    if (dst) {
-                        memcpy(dst, sub.c_str(), (sub.size() + 1) * sizeof(wchar_t));
-                        GlobalUnlock(hMem);
-                        SetClipboardData(CF_UNICODETEXT, hMem);
-                    }
-                }
-                CloseClipboard();
-            }
+            SetClipboardText(hWnd, sub);
             return;
         }
         if (wParam == 'V') {
-            if (OpenClipboard(hWnd)) {
+            if (OpenClipboardRetry(hWnd)) {
                 HANDLE hData = GetClipboardData(CF_UNICODETEXT);
                 if (hData) {
                     const wchar_t* psz = (const wchar_t*)GlobalLock(hData);
@@ -3647,7 +3623,7 @@ void PepperSnapDaemon::ActionCopyAndClose(WebOpenTarget webTarget) {
     if (!keepOverlayOpen) {
         CloseRegionSnipOverlay();
     }
-    CopyBitmapToClipboard(bmp);
+    const bool copied = CopyBitmapToClipboard(bmp);
 
     std::wstring savedNote;
     if (autoSaveOnCopy) {
@@ -3665,6 +3641,12 @@ void PepperSnapDaemon::ActionCopyAndClose(WebOpenTarget webTarget) {
         if (hOverlayWnd && IsWindow(hOverlayWnd)) {
             InvalidateRect(hOverlayWnd, nullptr, FALSE);
         }
+    }
+    // The copy is the point of this button, so a failure is announced instead of
+    // being reported as "copied" - the auto-save above still happened.
+    if (!copied) {
+        ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again." + savedNote);
+        return;
     }
     if (webTarget == WebOpenTarget::Translate) {
         OpenGoogleTranslateInBrowser(translateTargetLang);
@@ -3709,21 +3691,14 @@ void PepperSnapDaemon::ActionCopyPixelColorAndClose() {
     std::wstring rgbStr(hexBuf);
 
     HWND hClipOwner = hOverlayWnd ? hOverlayWnd : hTrayWnd;
-    if (OpenClipboard(hClipOwner)) {
-        EmptyClipboard();
-        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (rgbStr.size() + 1) * sizeof(wchar_t));
-        if (hMem) {
-            wchar_t* dst = (wchar_t*)GlobalLock(hMem);
-            if (dst) {
-                memcpy(dst, rgbStr.c_str(), (rgbStr.size() + 1) * sizeof(wchar_t));
-                GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
-            }
-        }
-        CloseClipboard();
-    }
+    const bool copied = SetClipboardText(hClipOwner, rgbStr);
 
     CloseRegionSnipOverlay();
+
+    if (!copied) {
+        ShowTrayToast(L"Colour not copied", L"The clipboard is busy. Try again.");
+        return;
+    }
 
     wchar_t msgBuf[128];
     swprintf_s(msgBuf, L"RGB: %s (%d, %d, %d) copied to clipboard.",
@@ -9943,7 +9918,7 @@ void PepperSnapDaemon::OpenImageToPinOnTop() {
 
 static Bitmap* ExtractClipboardBitmap(HWND hWndOwner) {
     Bitmap* clipBmp = nullptr;
-    if (OpenClipboard(hWndOwner)) {
+    if (OpenClipboardRetry(hWndOwner)) {
         UINT cfPng = RegisterClipboardFormatW(L"PNG");
         if (cfPng && IsClipboardFormatAvailable(cfPng)) {
             HGLOBAL hPng = GetClipboardData(cfPng);
@@ -10058,7 +10033,7 @@ static Bitmap* ExtractClipboardBitmap(HWND hWndOwner) {
 
 void PepperSnapDaemon::PinClipboardImageOnTop() {
     if (IsClipboardFormatAvailable(CF_HDROP)) {
-        if (OpenClipboard(hTrayWnd)) {
+        if (OpenClipboardRetry(hTrayWnd)) {
             std::vector<std::wstring> droppedFiles;
             HDROP hDrop = (HDROP)GetClipboardData(CF_HDROP);
             if (hDrop) {
@@ -10118,7 +10093,7 @@ void PepperSnapDaemon::PinClipboardImageOnTop() {
 void PepperSnapDaemon::EditClipboardImage() {
     if (IsClipboardFormatAvailable(CF_HDROP)) {
         std::wstring droppedPath;
-        if (OpenClipboard(hTrayWnd)) {
+        if (OpenClipboardRetry(hTrayWnd)) {
             HDROP hDrop = (HDROP)GetClipboardData(CF_HDROP);
             if (hDrop) {
                 UINT len = DragQueryFileW(hDrop, 0, nullptr, 0);
@@ -10310,9 +10285,14 @@ void PepperSnapDaemon::SearchImageFileOnGoogle(const std::wstring& filePath) {
     std::vector<Bitmap*> frames;
     std::vector<int> delays;
     if (LoadImageFramesFromFile(resolvedPath, frames, delays) && !frames.empty() && frames[0]) {
-        CopyBitmapToClipboard(frames[0]);
+        const bool copied = CopyBitmapToClipboard(frames[0]);
         for (Bitmap* f : frames) delete f;
-        SearchClipboardImageOnGoogle();
+        // Lens would otherwise be handed whatever the clipboard held before.
+        if (copied) {
+            SearchClipboardImageOnGoogle();
+        } else {
+            ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again.");
+        }
     } else {
         for (Bitmap* f : frames) delete f;
     }
@@ -10333,7 +10313,7 @@ void PepperSnapDaemon::SearchClipboardImageOnGoogle() {
 
     if (!hasDirectClipImage && IsClipboardFormatAvailable(CF_HDROP)) {
         std::wstring firstFilePath;
-        if (OpenClipboard(hTrayWnd)) {
+        if (OpenClipboardRetry(hTrayWnd)) {
             HDROP hDrop = (HDROP)GetClipboardData(CF_HDROP);
             if (hDrop) {
                 UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
@@ -10362,7 +10342,7 @@ void PepperSnapDaemon::SearchClipboardImageOnGoogle() {
 
     if (!hasDirectClipImage && IsClipboardFormatAvailable(CF_BITMAP)) {
         Bitmap* bmpCopy = nullptr;
-        if (OpenClipboard(hTrayWnd)) {
+        if (OpenClipboardRetry(hTrayWnd)) {
             HBITMAP hBmp = (HBITMAP)GetClipboardData(CF_BITMAP);
             HPALETTE hPal = IsClipboardFormatAvailable(CF_PALETTE) ? (HPALETTE)GetClipboardData(CF_PALETTE) : nullptr;
             if (hBmp) {

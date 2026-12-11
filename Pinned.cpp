@@ -1932,8 +1932,13 @@ static void ExecutePinnedWindowAction(HWND hWnd, PinnedWindowData* data, int btn
         case DBTN_ACT_PIN_SEARCH_GOOGLE:
             SetFocus(hWnd);
             if (data->bmp) {
-                g_Daemon.CopyBitmapToClipboard(data->bmp);
-                g_Daemon.SearchClipboardImageOnGoogle();
+                // Opening the browser without the image on the clipboard would
+                // leave Lens with nothing (or with something older) to paste.
+                if (g_Daemon.CopyBitmapToClipboard(data->bmp)) {
+                    g_Daemon.SearchClipboardImageOnGoogle();
+                } else {
+                    g_Daemon.ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again.");
+                }
             }
             return;
         case DBTN_ACT_COPY:
@@ -1949,20 +1954,26 @@ static void ExecutePinnedWindowAction(HWND hWnd, PinnedWindowData* data, int btn
                     }
                 }
                 if (!allBmps.empty()) {
-                    g_Daemon.CopyMultipleBitmapsToClipboard(allBmps);
-                    g_Daemon.ShowTrayToast(
-                        L"Copied " + std::to_wstring(allBmps.size()) + L" pinned image to clipboard",
-                        IsWindowsClipboardHistoryEnabled()
-                            ? L"Press Windows + V to select them."
-                            : L"Enable clipboard history to see each of them"
-                    );
+                    if (g_Daemon.CopyMultipleBitmapsToClipboard(allBmps)) {
+                        g_Daemon.ShowTrayToast(
+                            L"Copied " + std::to_wstring(allBmps.size()) + L" pinned image to clipboard",
+                            IsWindowsClipboardHistoryEnabled()
+                                ? L"Press Windows + V to select them."
+                                : L"Enable clipboard history to see each of them"
+                        );
+                    } else {
+                        g_Daemon.ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again.");
+                    }
                 }
             } else if (data->bmp) {
-                g_Daemon.CopyBitmapToClipboard(data->bmp);
-                g_Daemon.ShowTrayToast(
-                    L"Copied to clipboard (" + std::to_wstring(data->origW) + L"×" + std::to_wstring(data->origH) + L" px)",
-                    L"Ready to paste (Ctrl+V)."
-                );
+                if (g_Daemon.CopyBitmapToClipboard(data->bmp)) {
+                    g_Daemon.ShowTrayToast(
+                        L"Copied to clipboard (" + std::to_wstring(data->origW) + L"×" + std::to_wstring(data->origH) + L" px)",
+                        L"Ready to paste (Ctrl+V)."
+                    );
+                } else {
+                    g_Daemon.ShowTrayToast(L"Couldn't copy", L"The clipboard is busy. Try again.");
+                }
             }
             return;
         case DBTN_ACT_SAVE:
@@ -3768,21 +3779,11 @@ static bool CopyShortcutsSelectionToClipboard(HWND hWnd, ShortcutsDlgParams* p) 
     if (!p || !p->HasSelection()) return false;
     std::wstring text = p->GetSelectedText();
     if (text.empty()) return false;
-    if (!OpenClipboard(hWnd)) return false;
-    EmptyClipboard();
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (hMem) {
-        void* ptr = GlobalLock(hMem);
-        if (ptr) {
-            memcpy(ptr, text.c_str(), bytes);
-            GlobalUnlock(hMem);
-            SetClipboardData(CF_UNICODETEXT, hMem);
-        } else {
-            GlobalFree(hMem);
-        }
+    if (!SetClipboardText(hWnd, text)) {
+        p->copiedStatusText = L"Clipboard is busy - try again";
+        if (hWnd) InvalidateRect(hWnd, nullptr, FALSE);
+        return false;
     }
-    CloseClipboard();
     p->copiedStatusText = L"\x2713 Copied selected text to clipboard";
     if (hWnd) InvalidateRect(hWnd, nullptr, FALSE);
     return true;

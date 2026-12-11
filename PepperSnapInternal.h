@@ -1028,6 +1028,13 @@ UINT GetCurrentHardwareModifiers();
 bool MatchesOverlayShortcut(const HotkeyBinding& hk, UINT vk, bool ctrl, bool shift, bool alt);
 bool MatchesOverlayShortcutWithOptionalShift(const HotkeyBinding& hk, UINT vk, bool ctrl, bool shift, bool alt);
 bool MatchesAnyPinnedShortcut(UINT vk, bool ctrl, bool shift, bool alt);
+
+// The only two places the clipboard is opened. The retry exists because clipboard
+// managers and Remote Desktop hold it briefly; SetClipboardText reports whether
+// the text really landed so a failure is not announced as a success.
+bool OpenClipboardRetry(HWND owner, int attempts = 8, DWORD delayMs = 15);
+bool SetClipboardText(HWND owner, const std::wstring& text);
+
 bool LoadImageFramesFromFile(const std::wstring& filePath, std::vector<Bitmap*>& outFrames, std::vector<int>& outDelaysMs);
 bool IsValidExistingImageFilePath(const std::wstring& rawPath, std::wstring* outResolvedPath = nullptr);
 bool IsWindowsClipboardHistoryEnabled();

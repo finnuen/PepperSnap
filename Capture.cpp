@@ -568,6 +568,43 @@ bool PepperSnapDaemon::SaveBitmapToPath(Bitmap* bmp, const std::wstring& path) {
     return ok;
 }
 
+// ---------------------------------------------------------------------------
+// Clipboard helpers
+//
+// Clipboard managers, Remote Desktop and Windows clipboard history hold the
+// clipboard for a few milliseconds right after a copy, so a single OpenClipboard
+// call fails now and then - often enough that the old code silently dropped an
+// OCR result or a colour code while still saying "copied". These two are the only
+// places that open it, so both problems are fixed once.
+// ---------------------------------------------------------------------------
+bool OpenClipboardRetry(HWND owner, int attempts, DWORD delayMs) {
+    for (int i = 0; i < attempts; ++i) {
+        if (OpenClipboard(owner)) return true;
+        Sleep(delayMs);
+    }
+    return false;
+}
+
+// Returns true only if the text really is on the clipboard, so the caller can
+// choose between "copied" and "couldn't copy" instead of assuming.
+bool SetClipboardText(HWND owner, const std::wstring& text) {
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hMem) return false;
+    void* dst = GlobalLock(hMem);
+    if (!dst) { GlobalFree(hMem); return false; }
+    memcpy(dst, text.c_str(), bytes);
+    GlobalUnlock(hMem);
+    if (!OpenClipboardRetry(owner)) { GlobalFree(hMem); return false; }
+    EmptyClipboard();
+    const bool ok = SetClipboardData(CF_UNICODETEXT, hMem) != nullptr;
+    // The clipboard takes ownership only when SetClipboardData succeeds; freeing
+    // on failure is what keeps a busy clipboard from leaking the block.
+    if (!ok) GlobalFree(hMem);
+    CloseClipboard();
+    return ok;
+}
+
 bool PepperSnapDaemon::CopyBitmapToClipboard(Bitmap* bmp) {
     if (!bmp) return false;
     int bw = (int)bmp->GetWidth();
@@ -656,18 +693,22 @@ bool PepperSnapDaemon::CopyBitmapToClipboard(Bitmap* bmp) {
         }
     }
 
-    if (!OpenClipboard(hTrayWnd)) {
+    if (!OpenClipboardRetry(hTrayWnd)) {
         if (hPngClip) GlobalFree(hPngClip);
         GlobalFree(hDIB);
         return false;
     }
     EmptyClipboard();
+    bool ok = false;
     if (hPngClip && cfPng) {
-        SetClipboardData(cfPng, hPngClip);
+        if (SetClipboardData(cfPng, hPngClip)) { hPngClip = nullptr; ok = true; }
     }
-    SetClipboardData(CF_DIB, hDIB);
+    if (SetClipboardData(CF_DIB, hDIB)) { hDIB = nullptr; ok = true; }
     CloseClipboard();
-    return true;
+    // A handle the clipboard did not take has to be freed by us.
+    if (hPngClip) GlobalFree(hPngClip);
+    if (hDIB) GlobalFree(hDIB);
+    return ok;
 }
 
 bool IsWindowsClipboardHistoryEnabled() {
@@ -832,7 +873,7 @@ void PepperSnapDaemon::InstantPreviousRegionCapture() {
         ApplyQuadPolygonMaskToBitmap(cropped, lastCustomSelQuad, rx, ry);
     }
 
-    CopyBitmapToClipboard(cropped);
+    const bool copied = CopyBitmapToClipboard(cropped);
 
     CreateDirectoryW(saveFolder.c_str(), nullptr);
     std::wstring saveExt = GetFormatExtension(regionFormat);
@@ -844,7 +885,7 @@ void PepperSnapDaemon::InstantPreviousRegionCapture() {
         lastSavedFilePath = fullPath;
         ShowTrayToast(
             L"Previous custom area saved (" + std::to_wstring(rw) + L"×" + std::to_wstring(rh) + L")",
-            L"Copied to clipboard & saved to:\n" + fullPath + L"\n(click notification to reveal in Explorer)"
+            (copied ? L"Copied to clipboard & saved to:\n" : L"Saved to:\n") + fullPath + L"\n(click notification to reveal in Explorer)"
         );
     }
     delete cropped;

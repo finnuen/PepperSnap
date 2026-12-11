@@ -1099,21 +1099,7 @@ static void RebuildNamingSyntaxContentBitmap(HDC hdcRef, NamingSyntaxDlgState* s
 
 static void CopySyntaxStringToClipboard(HWND hOwner, const std::wstring& text) {
     if (text.empty()) return;
-    if (!OpenClipboard(hOwner)) return;
-    EmptyClipboard();
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (hMem) {
-        void* ptr = GlobalLock(hMem);
-        if (ptr) {
-            memcpy(ptr, text.c_str(), bytes);
-            GlobalUnlock(hMem);
-            SetClipboardData(CF_UNICODETEXT, hMem);
-        } else {
-            GlobalFree(hMem);
-        }
-    }
-    CloseClipboard();
+    SetClipboardText(hOwner, text);
 }
 
 static LRESULT CALLBACK NamingSyntaxEditSubclassProc(HWND hEdit, UINT msg, WPARAM wParam, LPARAM lParam) {
