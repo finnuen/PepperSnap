@@ -526,17 +526,20 @@ void PepperSnapDaemon::MaybeRunScheduledUpdateCheck() {
 // System Tray Daemon Window Procedure
 // ----------------------------------------------------------------------------
 
-static bool ShouldTrayMenuSmoothAllPins() {
+// True when at least one pin satisfies `pred`; with no pins at all it returns
+// `whenNoPins`, which is the global default. Walks the tracked pins plus any
+// PepperSnapPinWnd that is not in pinnedWindows (a pin can exist before it is
+// registered, or after a window was re-created).
+template <typename Pred>
+static bool AnyPinMatches(Pred pred, bool whenNoPins) {
     int pinCount = 0;
-    bool anyUnsmoothed = false;
+    bool any = false;
     auto inspectPin = [&](HWND hp) {
         if (!hp || !IsWindow(hp)) return;
         PinnedWindowData* pData = (PinnedWindowData*)GetWindowLongPtrW(hp, GWLP_USERDATA);
         if (!pData || !pData->bmp) return;
-        pinCount++;
-        if (!pData->smoothImage) {
-            anyUnsmoothed = true;
-        }
+        ++pinCount;
+        if (pred(*pData)) any = true;
     };
     for (HWND hp : g_Daemon.pinnedWindows) {
         inspectPin(hp);
@@ -547,64 +550,19 @@ static bool ShouldTrayMenuSmoothAllPins() {
             inspectPin(hPinExtra);
         }
     }
-    if (pinCount > 0) {
-        return anyUnsmoothed;
-    }
-    return !g_Daemon.smoothPinnedImage;
+    return pinCount > 0 ? any : whenNoPins;
+}
+
+static bool ShouldTrayMenuSmoothAllPins() {
+    return AnyPinMatches([](const PinnedWindowData& d) { return !d.smoothImage; }, !g_Daemon.smoothPinnedImage);
 }
 
 static bool ShouldTrayMenuShowToolbarOnAllPins() {
-    int pinCount = 0;
-    bool anyToolbarHidden = false;
-    auto inspectPin = [&](HWND hp) {
-        if (!hp || !IsWindow(hp)) return;
-        PinnedWindowData* pData = (PinnedWindowData*)GetWindowLongPtrW(hp, GWLP_USERDATA);
-        if (!pData || !pData->bmp) return;
-        pinCount++;
-        if (pData->hideToolbar) {
-            anyToolbarHidden = true;
-        }
-    };
-    for (HWND hp : g_Daemon.pinnedWindows) {
-        inspectPin(hp);
-    }
-    HWND hPinExtra = nullptr;
-    while ((hPinExtra = FindWindowExW(nullptr, hPinExtra, L"PepperSnapPinWnd", nullptr)) != nullptr) {
-        if (std::find(g_Daemon.pinnedWindows.begin(), g_Daemon.pinnedWindows.end(), hPinExtra) == g_Daemon.pinnedWindows.end()) {
-            inspectPin(hPinExtra);
-        }
-    }
-    if (pinCount > 0) {
-        return anyToolbarHidden;
-    }
-    return g_Daemon.hidePinnedToolbar;
+    return AnyPinMatches([](const PinnedWindowData& d) { return d.hideToolbar; }, g_Daemon.hidePinnedToolbar);
 }
 
 static bool ShouldTrayMenuShowOutlineOnAllPins() {
-    int pinCount = 0;
-    bool anyOutlineHidden = false;
-    auto inspectPin = [&](HWND hp) {
-        if (!hp || !IsWindow(hp)) return;
-        PinnedWindowData* pData = (PinnedWindowData*)GetWindowLongPtrW(hp, GWLP_USERDATA);
-        if (!pData || !pData->bmp) return;
-        pinCount++;
-        if (pData->hideOutline) {
-            anyOutlineHidden = true;
-        }
-    };
-    for (HWND hp : g_Daemon.pinnedWindows) {
-        inspectPin(hp);
-    }
-    HWND hPinExtra = nullptr;
-    while ((hPinExtra = FindWindowExW(nullptr, hPinExtra, L"PepperSnapPinWnd", nullptr)) != nullptr) {
-        if (std::find(g_Daemon.pinnedWindows.begin(), g_Daemon.pinnedWindows.end(), hPinExtra) == g_Daemon.pinnedWindows.end()) {
-            inspectPin(hPinExtra);
-        }
-    }
-    if (pinCount > 0) {
-        return anyOutlineHidden;
-    }
-    return g_Daemon.hidePinnedOutline;
+    return AnyPinMatches([](const PinnedWindowData& d) { return d.hideOutline; }, g_Daemon.hidePinnedOutline);
 }
 
 static void ShowTrayContextMenu(HWND hWnd) {

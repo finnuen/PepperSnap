@@ -1,5 +1,7 @@
 #include "PepperSnapInternal.h"
 
+#include <map>
+
 std::wstring GetPrivateProfileStringDynamic(
     const wchar_t* section,
     const wchar_t* key,
@@ -61,6 +63,45 @@ std::wstring PepperSnapDaemon::GetAppDataSettingsFile() {
     return GetAppDataSettingsDir() + L"\\settings.ini";
 }
 
+namespace {
+
+// Every WritePrivateProfileStringW rewrites the whole file, and SaveSettings makes
+// about 130 of them, so one save cost 300-420 ms of I/O - which is why AGENTS.md
+// has the "save after DestroyWindow" ordering. Writing only the keys whose value
+// actually changed takes a typical save to none at all.
+//
+// Reading a key is cheap and does not rewrite the file, so the cache seeds itself
+// from the file the first time it sees a key: no separate load step, and a value
+// edited on disk between runs is picked up rather than assumed.
+struct IniCache {
+    std::wstring path;
+    std::map<std::wstring, std::wstring> known;
+};
+
+IniCache& CachedIni() {
+    static IniCache cache;
+    return cache;
+}
+
+void PutIni(const wchar_t* section, const wchar_t* key, const wchar_t* value, const wchar_t* path) {
+    IniCache& c = CachedIni();
+    if (c.path != path) {
+        c.path = path;
+        c.known.clear();
+    }
+    const std::wstring id = std::wstring(section) + L'\n' + key;
+    auto it = c.known.find(id);
+    if (it == c.known.end()) {
+        it = c.known.emplace(id, GetPrivateProfileStringDynamic(section, key, L"", path)).first;
+    }
+    if (it->second == value) return;
+    if (WritePrivateProfileStringW(section, key, value, path)) {
+        it->second = value;
+    }
+}
+
+}  // namespace
+
 void PepperSnapDaemon::SaveSettings() const {
     std::wstring iniPath = GetAppDataSettingsFile();
     // Ensure UTF-16LE BOM exists so Windows INI APIs preserve full Unicode paths
@@ -73,51 +114,51 @@ void PepperSnapDaemon::SaveSettings() const {
             CloseHandle(hFile);
         }
     }
-    WritePrivateProfileStringW(L"PepperSnap", L"SaveFolder", saveFolder.c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"NamingPattern", namingPattern.c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"RegionFormat", std::to_wstring((int)regionFormat).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"FullscreenFormat", std::to_wstring((int)fullscreenFormat).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"CopyFormat", std::to_wstring((int)copyFormat).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"JpegQuality", std::to_wstring(jpegQuality).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"NonStackingHighlighter", nonStackingHighlighter ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"SnapAnnotationsToEachOther", snapAnnotationsToEachOther ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AutoSaveOnCopy", autoSaveOnCopy ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AlsoCopyFullscreen", alsoCopyFullscreen ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AlsoSavePinned", alsoSavePinned ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AlsoSaveOcrText", alsoSaveOcrText ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"KeepCursorOnScreenshot", keepCursorOnScreenshot ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AutoHideFrameList", autoHideFrameList ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"HidePinnedToolbar", hidePinnedToolbar ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"HidePinnedOutline", hidePinnedOutline ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"SmoothPinnedImage", smoothPinnedImage ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"PinnedImageAboveEdit", pinnedImageAboveEdit ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"KeepEditWindowOpen", keepEditWindowOpen ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"RunElevated", runElevated ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"DisableRightClickIntegration", disableRightClickIntegration ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"DisableMagnifierWindow", disableMagnifierWindow ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"SaveFolder", saveFolder.c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"NamingPattern", namingPattern.c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"RegionFormat", std::to_wstring((int)regionFormat).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"FullscreenFormat", std::to_wstring((int)fullscreenFormat).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"CopyFormat", std::to_wstring((int)copyFormat).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"JpegQuality", std::to_wstring(jpegQuality).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"NonStackingHighlighter", nonStackingHighlighter ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"SnapAnnotationsToEachOther", snapAnnotationsToEachOther ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AutoSaveOnCopy", autoSaveOnCopy ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AlsoCopyFullscreen", alsoCopyFullscreen ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AlsoSavePinned", alsoSavePinned ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AlsoSaveOcrText", alsoSaveOcrText ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"KeepCursorOnScreenshot", keepCursorOnScreenshot ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AutoHideFrameList", autoHideFrameList ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"HidePinnedToolbar", hidePinnedToolbar ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"HidePinnedOutline", hidePinnedOutline ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"SmoothPinnedImage", smoothPinnedImage ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"PinnedImageAboveEdit", pinnedImageAboveEdit ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"KeepEditWindowOpen", keepEditWindowOpen ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"RunElevated", runElevated ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"DisableRightClickIntegration", disableRightClickIntegration ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"DisableMagnifierWindow", disableMagnifierWindow ? L"1" : L"0", iniPath.c_str());
     SyncImageContextMenuRegistration();
-    WritePrivateProfileStringW(L"PepperSnap", L"EnableWebImageSearch", enableWebImageSearch ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"TranslateTargetLang", translateTargetLang.c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"OptionsWindowHeight", std::to_wstring(optionsWindowHeight).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"CustomizeKeysWindowHeight", std::to_wstring(customizeKeysWindowHeight).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"ShortcutsWindowWidth", std::to_wstring(shortcutsWindowWidth).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"ShortcutsWindowHeight", std::to_wstring(shortcutsWindowHeight).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"NamingSyntaxWindowHeight", std::to_wstring(namingSyntaxWindowHeight).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"FrameStripHeight", std::to_wstring(overlayFrameStripHeight).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"ActiveColorARGB", std::to_wstring(activeColor.GetValue()).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"ActiveStrokeWidth", std::to_wstring((int)std::round(activeStroke)).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"CaptureCounter", std::to_wstring(captureCounter).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"PenSmoothingEnabled", penSmoothingEnabled ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"PenSmoothingStrength", std::to_wstring(penSmoothingStrength).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AutoCheckUpdates", autoCheckUpdates ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"AutoUpdatePromptShown", autoUpdatePromptShown ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"PromptClipboardHistory", promptClipboardHistory ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"UpdateCheckInterval", std::to_wstring((int)updateInterval).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastUpdateCheckTime", std::to_wstring(lastUpdateCheckTime).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"UpdateGithubRepo", updateGithubRepo.c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"EnableWebImageSearch", enableWebImageSearch ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"TranslateTargetLang", translateTargetLang.c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"OptionsWindowHeight", std::to_wstring(optionsWindowHeight).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"CustomizeKeysWindowHeight", std::to_wstring(customizeKeysWindowHeight).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"ShortcutsWindowWidth", std::to_wstring(shortcutsWindowWidth).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"ShortcutsWindowHeight", std::to_wstring(shortcutsWindowHeight).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"NamingSyntaxWindowHeight", std::to_wstring(namingSyntaxWindowHeight).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"FrameStripHeight", std::to_wstring(overlayFrameStripHeight).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"ActiveColorARGB", std::to_wstring(activeColor.GetValue()).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"ActiveStrokeWidth", std::to_wstring((int)std::round(activeStroke)).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"CaptureCounter", std::to_wstring(captureCounter).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"PenSmoothingEnabled", penSmoothingEnabled ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"PenSmoothingStrength", std::to_wstring(penSmoothingStrength).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"AutoCheckUpdates", autoCheckUpdates ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"AutoUpdatePromptShown", autoUpdatePromptShown ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"PromptClipboardHistory", promptClipboardHistory ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"UpdateCheckInterval", std::to_wstring((int)updateInterval).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastUpdateCheckTime", std::to_wstring(lastUpdateCheckTime).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"UpdateGithubRepo", updateGithubRepo.c_str(), iniPath.c_str());
     auto writeHk = [&](const wchar_t* modKey, const wchar_t* vkKey, const HotkeyBinding& hk) {
-        WritePrivateProfileStringW(L"PepperSnap", modKey, std::to_wstring(hk.modifiers).c_str(), iniPath.c_str());
-        WritePrivateProfileStringW(L"PepperSnap", vkKey,  std::to_wstring(hk.vk).c_str(), iniPath.c_str());
+        PutIni(L"PepperSnap", modKey, std::to_wstring(hk.modifiers).c_str(), iniPath.c_str());
+        PutIni(L"PepperSnap", vkKey,  std::to_wstring(hk.vk).c_str(), iniPath.c_str());
     };
     writeHk(L"HkRegionMod",        L"HkRegionVk",        hkRegionSnip);
     writeHk(L"HkFullMod",          L"HkFullVk",          hkFullSnap);
@@ -161,18 +202,18 @@ void PepperSnapDaemon::SaveSettings() const {
     writeHk(L"HkPinCopyMod",       L"HkPinCopyVk",       hkPinCopy);
     writeHk(L"HkPinSearchGoogleMod", L"HkPinSearchGoogleVk", hkPinSearchGoogle);
     writeHk(L"HkPinCloseMod",      L"HkPinCloseVk",      hkPinClose);
-    WritePrivateProfileStringW(L"PepperSnap", L"HasLastCustomSel", hasLastCustomSel ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelLeft", std::to_wstring(lastCustomSelRect.left).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelTop", std::to_wstring(lastCustomSelRect.top).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelRight", std::to_wstring(lastCustomSelRect.right).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelBottom", std::to_wstring(lastCustomSelRect.bottom).c_str(), iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelHasQuad", lastCustomSelHasQuad ? L"1" : L"0", iniPath.c_str());
-    WritePrivateProfileStringW(L"PepperSnap", L"LastCustomSelHasEllipse", lastCustomSelHasEllipse ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"HasLastCustomSel", hasLastCustomSel ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelLeft", std::to_wstring(lastCustomSelRect.left).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelTop", std::to_wstring(lastCustomSelRect.top).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelRight", std::to_wstring(lastCustomSelRect.right).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelBottom", std::to_wstring(lastCustomSelRect.bottom).c_str(), iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelHasQuad", lastCustomSelHasQuad ? L"1" : L"0", iniPath.c_str());
+    PutIni(L"PepperSnap", L"LastCustomSelHasEllipse", lastCustomSelHasEllipse ? L"1" : L"0", iniPath.c_str());
     for (int i = 0; i < 4; ++i) {
         std::wstring kx = L"LastCustomQuadX" + std::to_wstring(i);
         std::wstring ky = L"LastCustomQuadY" + std::to_wstring(i);
-        WritePrivateProfileStringW(L"PepperSnap", kx.c_str(), std::to_wstring(lastCustomSelQuad[i].x).c_str(), iniPath.c_str());
-        WritePrivateProfileStringW(L"PepperSnap", ky.c_str(), std::to_wstring(lastCustomSelQuad[i].y).c_str(), iniPath.c_str());
+        PutIni(L"PepperSnap", kx.c_str(), std::to_wstring(lastCustomSelQuad[i].x).c_str(), iniPath.c_str());
+        PutIni(L"PepperSnap", ky.c_str(), std::to_wstring(lastCustomSelQuad[i].y).c_str(), iniPath.c_str());
     }
 }
 
