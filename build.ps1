@@ -36,7 +36,7 @@
 
 .PARAMETER Zig
     Directory containing zig.exe, or the path to zig.exe itself.
-    Defaults to $env:ZIG_HOME, then to C:\Users\kuuha\zig-0.13.0.
+    Defaults to $env:ZIG_HOME, then to zig on PATH.
 
 .PARAMETER Version
     Build this version instead of incrementing, e.g. 4.23. Use it for the first
@@ -106,7 +106,10 @@ function Find-Zig {
         $candidates.Add((Join-Path $env:ZIG_HOME 'zig.exe'))
         $candidates.Add($env:ZIG_HOME)
     }
-    $candidates.Add('C:\Users\kuuha\zig-0.13.0\zig.exe')
+    # A machine-specific path here would be a user name in a public script; PATH is
+    # how anyone else gets their own Zig found.
+    $onPath = Get-Command zig -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates.Add($onPath.Source) }
 
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return (Resolve-Path -LiteralPath $c).Path }
@@ -116,8 +119,9 @@ function Find-Zig {
 
 $zigExe = Find-Zig
 if (-not $zigExe) {
-    throw "Zig not found. Looked at -Zig, ZIG_HOME and C:\Users\kuuha\zig-0.13.0. " +
-          "Download zig-windows-x86_64-$RequiredZig.zip from https://ziglang.org/download/ and extract it."
+    throw "Zig not found. Looked at -Zig, ZIG_HOME and PATH. " +
+          "Download zig-windows-x86_64-$RequiredZig.zip from https://ziglang.org/download/ and extract it, " +
+          "then pass -Zig <folder> or put it on PATH."
 }
 
 $zigVersion = (& $zigExe version).Trim()
@@ -213,6 +217,11 @@ $cppArgs = @(
     '-O2'
     '-s'
     '-municode'
+    # -Wall -Wextra is a free guard: the code was already warning-clean, and the
+    # two -Wno- flags silence the Win32 `= {0}` struct-initializer noise, which is
+    # the only kind it produces.
+    '-Wall', '-Wextra'
+    '-Wno-missing-field-initializers', '-Wno-missing-braces'
     '-Wl,--subsystem,windows'
     '-static'
 ) + $Sources + @($OutRes, '-o', $OutExe) + $Libs
@@ -226,22 +235,13 @@ $sizeBytes = (Get-Item $OutExe).Length
 Write-Ok ("{0}  {1:N0} bytes ({2:N2} MiB)" -f (Split-Path -Leaf $OutExe), $sizeBytes, ($sizeBytes / 1MB))
 
 Write-Step 'checking import table for runtime dependencies'
-$bytes = [System.IO.File]::ReadAllBytes($OutExe)
+# The names live in the import directory as plain ASCII, so a single decoded
+# search finds them; the old byte-by-byte scan did the same work far slower.
+$text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($OutExe))
 $forbidden = @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')
 $found = @()
 foreach ($name in $forbidden) {
-    $needle = [System.Text.Encoding]::ASCII.GetBytes($name)
-    $hit = $false
-    for ($i = 0; $i -le ($bytes.Length - $needle.Length); $i++) {
-        if ($bytes[$i] -eq $needle[0]) {
-            $match = $true
-            for ($j = 1; $j -lt $needle.Length; $j++) {
-                if ($bytes[$i + $j] -ne $needle[$j]) { $match = $false; break }
-            }
-            if ($match) { $hit = $true; break }
-        }
-    }
-    if ($hit) { $found += $name }
+    if ($text.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $found += $name }
 }
 
 if ($found.Count -gt 0) {

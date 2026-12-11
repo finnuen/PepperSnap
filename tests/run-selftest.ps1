@@ -31,7 +31,8 @@ function Find-Zig {
         $candidates.Add((Join-Path $env:ZIG_HOME 'zig.exe'))
         $candidates.Add($env:ZIG_HOME)
     }
-    $candidates.Add('C:\Users\kuuha\zig-0.13.0\zig.exe')
+    $onPath = Get-Command zig -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates.Add($onPath.Source) }
 
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return (Resolve-Path -LiteralPath $c).Path }
@@ -41,7 +42,7 @@ function Find-Zig {
 
 $zigExe = Find-Zig
 if (-not $zigExe) {
-    throw "Zig not found. Looked at -Zig, ZIG_HOME and C:\Users\kuuha\zig-0.13.0. " +
+    throw "Zig not found. Looked at -Zig, ZIG_HOME and PATH. " +
           "Download zig-windows-x86_64-$RequiredZig.zip from https://ziglang.org/download/ and extract it."
 }
 
