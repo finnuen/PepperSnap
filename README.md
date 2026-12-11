@@ -80,8 +80,8 @@ Every shortcut can be changed in **Options → Customize keys**.
 - Pin an image straight from the **clipboard**, or from a file via Explorer.
 - Plays **animated GIF and WebP** files and keeps transparency intact.
 
-### 🔤 Copy text from any image
-- **Extract text with OCR** from any area of your screen. It uses Windows' built-in text recognition, so there's nothing extra to install.
+### 🔤 Copy text or QR codes from any image
+- **Extract text or QR code** from any area of your screen. Plain text goes through Windows' built-in recognition, so there's nothing extra to install; a QR code in the area is decoded and the link or text inside it is what you get, not a grid of modules.
 - The text goes straight to your clipboard, and can optionally be saved as a `.txt` file.
 
 ### 🔍 Search by image
@@ -114,7 +114,7 @@ Every shortcut can be changed in **Options → Customize keys**.
 ## 🖥️ Requirements
 
 - Windows 10 or 11 (64-bit)
-- OCR needs a Windows language pack with text recognition installed (most setups already have one)
+- OCR needs a Windows language pack with text recognition installed (most setups already have one); reading a QR code needs nothing extra
 
 ## 🔒 Privacy
 

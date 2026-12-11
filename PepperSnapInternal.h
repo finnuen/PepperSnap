@@ -26,7 +26,7 @@ public:
     std::wstring pendingEditFile;
     std::wstring pendingSearchFile;
 
-    static constexpr const wchar_t* APP_VERSION = L"4.59";
+    static constexpr const wchar_t* APP_VERSION = L"4.62";
     static constexpr const wchar_t* DEFAULT_GITHUB_REPO = L"finnuen/PepperSnap";
 
     // Configuration (Desktop default, PNG default for custom area & copy, JPEG for fullscreen, unified Options modal)
@@ -945,6 +945,8 @@ public:
     void ActionPinToDesktop();
     void ActionOcrAndClose();
     static bool RecognizeBitmapTextNativeWinRT(Bitmap* srcBmp, std::wstring& outText);
+    static bool DecodeQrFromBitmap(Bitmap* srcBmp, std::string& outPayloadUtf8);
+    void PublishExtractedText(const std::wstring& text, const std::string& utf8, const wchar_t* toastTitle);
     void PushUndo();
     void Undo();
     void Redo();
@@ -1003,6 +1005,11 @@ DWORD WINAPI InputHookWorkerThread(LPVOID param);
 // Shared utility functions
 void ReplaceStrW(std::wstring& str, const std::wstring& from, const std::wstring& to);
 std::wstring Utf8ToWideStr(const std::string& s);
+
+// The reverse, used wherever text lifted out of a capture has to reach a file:
+// both the OCR result and a QR payload are written as UTF-8.
+std::string WideToUtf8Str(const std::wstring& s);
+
 std::wstring GetModuleFilePathDynamic(HMODULE hMod = nullptr);
 std::wstring QueryProcessFullImagePathDynamic(HANDLE hProc);
 std::wstring GetWindowTextDynamic(HWND hWnd);

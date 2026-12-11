@@ -75,6 +75,7 @@ $Sources = @(
     'InputHook.cpp'
     'Capture.cpp'
     'WebPEncode.cpp'
+    'QrDecode.cpp'
     'Overlay.cpp'
     'Pinned.cpp'
     'Ocr.cpp'

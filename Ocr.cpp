@@ -1,7 +1,13 @@
 #include "PepperSnapInternal.h"
+#include "QrDecode.h"
 
 // ----------------------------------------------------------------------------
-// Zero-Dependency Windows Native OCR (Windows.Media.Ocr via WinRT COM ABI)
+// What the "Extract text or QR code" button does
+//
+// Text recognition is Windows' own (Windows.Media.Ocr, reached over the WinRT
+// COM ABI in WinRtOcrAbi below). A QR code is not something Windows can read out
+// of a bitmap, so that half is QrDecode.cpp; this file is where the two meet the
+// rest of the app, and where the extracted text goes once it exists.
 // ----------------------------------------------------------------------------
 
 namespace WinRtOcrAbi {
@@ -294,37 +300,56 @@ bool PepperSnapDaemon::RecognizeBitmapTextNativeWinRT(Bitmap* srcBmp, std::wstri
     return work.success;
 }
 
-void PepperSnapDaemon::ActionOcrAndClose() {
-    // Off the screen before the render and the OCR pass, which is the slowest of
-    // these buttons at about a third of a second (see HideOverlayForPendingWork).
-    bool hidOverlay = HideOverlayForPendingWork();
-    Bitmap* bmp = RenderCroppedRegionBitmap();
-    if (!bmp) {
-        RestoreOverlayAfterPendingWork(hidOverlay);
-        return;
-    }
-    CloseRegionSnipOverlay();
+// Copies a rendered capture into a tightly packed BGRA buffer. DecodeQrFromBgra
+// takes plain pixels on purpose - it knows nothing about GDI+ - so this is the
+// one place the two meet. The copy also normalises the stride and the pixel
+// format, which LockBits on the render's own bitmap cannot promise.
+bool PepperSnapDaemon::DecodeQrFromBitmap(Bitmap* srcBmp, std::string& outPayloadUtf8) {
+    outPayloadUtf8.clear();
+    if (!srcBmp) return false;
+    const int w = (int)srcBmp->GetWidth();
+    const int h = (int)srcBmp->GetHeight();
+    if (w < 21 || h < 21) return false;  // no version fits
 
-    std::wstring recognized;
-    bool ok = RecognizeBitmapTextNativeWinRT(bmp, recognized);
-    delete bmp;
-
-    if (!ok || recognized.empty()) {
-        ShowTrayToast(
-            L"No text detected",
-            L"Windows OCR did not find any readable text in the custom area."
-        );
-        return;
+    Bitmap copy(w, h, PixelFormat32bppARGB);
+    {
+        Graphics g(&copy);
+        g.DrawImage(srcBmp, 0, 0, w, h);
     }
+
+    Rect lockRc(0, 0, w, h);
+    BitmapData bmpData;
+    if (copy.LockBits(&lockRc, ImageLockModeRead, PixelFormat32bppARGB, &bmpData) != Ok) {
+        return false;
+    }
+
+    std::vector<unsigned char> tightBgra((size_t)w * (size_t)h * 4u);
+    for (int y = 0; y < h; ++y) {
+        const unsigned char* srcRow = (const unsigned char*)bmpData.Scan0 + (size_t)y * bmpData.Stride;
+        memcpy(tightBgra.data() + (size_t)y * (size_t)w * 4u, srcRow, (size_t)w * 4u);
+    }
+    copy.UnlockBits(&bmpData);
+
+    return DecodeQrFromBgra(tightBgra.data(), w, h, outPayloadUtf8);
+}
+
+// Everything that happens to text once it has been lifted out of the capture:
+// the clipboard, the optional .txt beside the captures, and the toast. OCR and
+// QR share it, so a QR payload reaches exactly where an OCR result would - same
+// clipboard, same naming pattern, same "Saved to" note - and the two paths
+// cannot drift apart.
+void PepperSnapDaemon::PublishExtractedText(const std::wstring& text, const std::string& utf8,
+                                           const wchar_t* toastTitle) {
+    if (text.empty()) return;
 
     if (OpenClipboard(hTrayWnd)) {
         EmptyClipboard();
-        size_t bytes = (recognized.size() + 1) * sizeof(wchar_t);
+        size_t bytes = (text.size() + 1) * sizeof(wchar_t);
         HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
         if (hMem) {
             wchar_t* dst = (wchar_t*)GlobalLock(hMem);
             if (dst) {
-                memcpy(dst, recognized.c_str(), bytes);
+                memcpy(dst, text.c_str(), bytes);
                 GlobalUnlock(hMem);
                 SetClipboardData(CF_UNICODETEXT, hMem);
             }
@@ -340,12 +365,9 @@ void PepperSnapDaemon::ActionOcrAndClose() {
         std::wstring full = saveFolder + L"\\" + fn;
         HANDLE hFile = CreateFileW(full.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile != INVALID_HANDLE_VALUE) {
-            int utf8Len = WideCharToMultiByte(CP_UTF8, 0, recognized.c_str(), (int)recognized.size(), nullptr, 0, nullptr, nullptr);
-            if (utf8Len > 0) {
-                std::string utf8Str(utf8Len, '\0');
-                WideCharToMultiByte(CP_UTF8, 0, recognized.c_str(), (int)recognized.size(), &utf8Str[0], utf8Len, nullptr, nullptr);
+            if (!utf8.empty()) {
                 DWORD written = 0;
-                WriteFile(hFile, utf8Str.data(), (DWORD)utf8Str.size(), &written, nullptr);
+                WriteFile(hFile, utf8.data(), (DWORD)utf8.size(), &written, nullptr);
             }
             CloseHandle(hFile);
             lastSavedFilePath = full;
@@ -353,13 +375,60 @@ void PepperSnapDaemon::ActionOcrAndClose() {
         }
     }
 
-    std::wstring preview = recognized;
+    std::wstring preview = text;
     for (wchar_t& c : preview) {
         if (c == L'\r' || c == L'\n') c = L' ';
     }
     if (preview.size() > 110) {
         preview = preview.substr(0, 110) + L"...";
     }
-    ShowTrayToast(L"OCR text copied to clipboard", preview + savedNote);
+    ShowTrayToast(toastTitle, preview + savedNote);
+}
+
+void PepperSnapDaemon::ActionOcrAndClose() {
+    // Off the screen before the render and the decode, which is the slowest of
+    // these buttons at about a third of a second (see HideOverlayForPendingWork).
+    bool hidOverlay = HideOverlayForPendingWork();
+    Bitmap* bmp = RenderCroppedRegionBitmap();
+    if (!bmp) {
+        RestoreOverlayAfterPendingWork(hidOverlay);
+        return;
+    }
+    CloseRegionSnipOverlay();
+
+    // A capture of a QR code is a capture of one thing, and what the user wants
+    // is the link or number the code carries - OCR would hand back a grid of
+    // modules, or nothing at all. So read the code first and fall through to
+    // Windows OCR only when there is not one there. DecodeQrFromBgra answers no
+    // for anything it cannot validate completely, which is what keeps an
+    // ordinary screenshot from being replaced by a half-read symbol.
+    {
+        std::string qrPayload;
+        if (DecodeQrFromBitmap(bmp, qrPayload) && !qrPayload.empty()) {
+            const std::wstring qrText = Utf8ToWideStr(qrPayload);
+            if (!qrText.empty()) {
+                delete bmp;
+                PublishExtractedText(qrText, qrPayload, L"QR code copied to clipboard");
+                return;
+            }
+            // A payload that will not convert is not a result to publish, and the
+            // bitmap is still needed for OCR below - so nothing is deleted here
+            // until the choice is made.
+        }
+    }
+
+    std::wstring recognized;
+    bool ok = RecognizeBitmapTextNativeWinRT(bmp, recognized);
+    delete bmp;
+
+    if (!ok || recognized.empty()) {
+        ShowTrayToast(
+            L"Nothing to extract",
+            L"No readable text and no QR code were found in the custom area."
+        );
+        return;
+    }
+
+    PublishExtractedText(recognized, WideToUtf8Str(recognized), L"OCR text copied to clipboard");
 }
 

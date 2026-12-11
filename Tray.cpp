@@ -341,6 +341,15 @@ std::wstring Utf8ToWideStr(const std::string& s) {
     return out;
 }
 
+std::string WideToUtf8Str(const std::wstring& s) {
+    if (s.empty()) return std::string();
+    int len = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return std::string();
+    std::string out((size_t)len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), (int)s.size(), &out[0], len, nullptr, nullptr);
+    return out;
+}
+
 static bool IsSafeGithubHttpsUrl(const std::wstring& url) {
     if (url.size() < 19 || url.size() > 2048) return false;
     for (wchar_t c : url) {

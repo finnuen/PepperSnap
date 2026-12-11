@@ -3334,7 +3334,7 @@ void PepperSnapDaemon::BuildDockedHUD() {
         { DBTN_ACT_TRANSLATE, toolBtnW, L"", FormatLabelWithShortcut(L"Translate on web",     hkActTranslate),  false },
         { DBTN_ACT_SEARCH_GOOGLE, toolBtnW, L"", FormatLabelWithShortcut(L"Search on web",       hkActSearchGoogle), false },
         { DBTN_ACT_PIN,      toolBtnW, L"", FormatLabelWithShortcut(L"Pin on top",               hkActPin),     false },
-        { DBTN_ACT_OCR,      toolBtnW, L"", FormatLabelWithShortcut(L"Extract text with OCR",    hkActOcr),     false },
+        { DBTN_ACT_OCR,      toolBtnW, L"", FormatLabelWithShortcut(L"Extract text or QR code",   hkActOcr),     false },
         { DBTN_ACT_SAVE_AS,  toolBtnW, L"", FormatLabelWithShortcut(L"Save as JPG/PNG/WEBP/BMP", hkActSaveAs),  false },
         { DBTN_ACT_SAVE,     toolBtnW, L"", FormatLabelWithShortcut(L"Quick save",               hkActSave),    false },
         { DBTN_ACT_COPY,     toolBtnW * 2 + gap, L"Copy", copyBtnTip,                                           true },
@@ -8559,13 +8559,13 @@ void PepperSnapDaemon::RaisePinnedWindowsAboveOverlay() {
 // ----------------------------------------------------------------------------
 // Getting the overlay off the screen before slow work
 //
-// A click on Copy, Pin, Quick save, Extract text or Close used to keep the
-// toolbar on screen through everything the button does. Two of those things are
-// slow: RenderCroppedRegionBitmap() alone is about 100 ms on a full-screen
-// custom-area selection (the crop clone plus the mosaic and highlighter passes),
-// and the encode, the clipboard handoff and OCR add a few hundred more. So the
-// overlay sat there frozen and only then did the job, which reads - correctly -
-// as the click having been ignored.
+// A click on Copy, Pin, Quick save, Extract text or QR code, or Close used to
+// keep the toolbar on screen through everything the button does. Two of those
+// things are slow: RenderCroppedRegionBitmap() alone is about 100 ms on a
+// full-screen custom-area selection (the crop clone plus the mosaic and
+// highlighter passes), and the encode, the clipboard handoff and OCR add a few
+// hundred more. So the overlay sat there frozen and only then did the job, which
+// reads - correctly - as the click having been ignored.
 //
 // The bitmap those actions work from is cut out of daemon state, not out of the
 // window, so the window can leave first. It cannot simply be closed first,

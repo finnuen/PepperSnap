@@ -14,18 +14,22 @@ is the product's main selling point, and most decisions below follow from it.
 
 | File | Lines | Owns |
 |---|---:|---|
-| `PepperSnap.h` | ~325 | Shared types: `HotkeyBinding`, `Color`, control IDs, window classes, message IDs, the `HK_*` hotkey ids |
-| `PepperSnapInternal.h` | ~990 | `APP_VERSION`, the `PepperSnapDaemon` class declaration, app-wide constants |
+| `PepperSnap.h` | ~370 | Shared types: `HotkeyBinding`, `Color`, control IDs, window classes, message IDs, the `HK_*` hotkey ids |
+| `PepperSnapInternal.h` | ~1075 | `APP_VERSION`, the `PepperSnapDaemon` class declaration, app-wide constants |
 | `PepperSnap.cpp` | ~390 | `WinMain`, single-instance mutex, admin re-launch, tray daemon window, shutdown, shared string/path helpers |
-| `Settings.cpp` | ~3730 | `settings.ini` load/save, the Options window and its sub-windows (Customize keys, Naming pattern syntax), every default |
-| `Registry.cpp` | ~240 | HKCU work only: launch-at-startup, and the Explorer image context-menu verbs |
-| `InputHook.cpp` | ~440 | Low-level keyboard hook, global hotkey registration, shortcut-matching helpers |
+| `Settings.cpp` | ~4080 | `settings.ini` load/save, the Options window and its sub-windows (Customize keys, Naming pattern syntax), every default |
+| `Registry.cpp` | ~270 | HKCU work only: launch-at-startup, and the Explorer image context-menu verbs |
+| `InputHook.cpp` | ~460 | Low-level keyboard hook, global hotkey registration, shortcut-matching helpers |
 | `Capture.cpp` | ~850 | Screen capture, clipboard, image encoding (PNG / JPEG / BMP), WebP file writing |
 | `WebPEncode.cpp` | ~810 | The lossless WebP (VP8L) encoder — the only WebP writer there is |
-| `Overlay.cpp` | ~9230 | The capture overlay: selection, magnifier, all annotation tools, OCR entry point, web image search |
-| `Pinned.cpp` | ~4660 | Pinned floating windows and their toolbar, plus the in-app "Keyboard shortcuts and info" window |
-| `Ocr.cpp` | ~360 | Text recognition via `Windows.Media.Ocr` over the WinRT COM ABI |
-| `Tray.cpp` | ~970 | Tray icon, toasts, tray menu, update checker |
+| `QrDecode.cpp` | ~1500 | The QR decoder — binarise, find the three finders, sample the grid, Reed–Solomon, parse the segments |
+| `QrDecode.h` | ~24 | Its one entry point, `DecodeQrFromBgra` |
+| `QrTables.h` | ~100 | Per-version block and EC-codeword counts, shared with the self-test |
+| `Overlay.cpp` | ~10660 | The capture overlay: selection, magnifier, all annotation tools, OCR entry point, web image search |
+| `Pinned.cpp` | ~4680 | Pinned floating windows and their toolbar, plus the in-app "Keyboard shortcuts and info" window |
+| `Ocr.cpp` | ~430 | Text recognition via `Windows.Media.Ocr` over the WinRT COM ABI; the *Extract text or QR code* button (QR first, then OCR) and what happens to the text afterwards |
+| `Tray.cpp` | ~1040 | Tray icon, toasts, tray menu, update checker |
+| `tests/` | — | `qr_selftest.cpp`, the generated `qr_vectors.inc`, `generate-vectors.js`, `run-selftest.ps1` — see *Verifying a change* |
 
 `Overlay.cpp` and `Pinned.cpp` are the two big ones — nearly every pixel-level
 UI detail lives in them.
@@ -38,7 +42,7 @@ One script, `build.ps1`:
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-It compiles `peppersnap.rc` with `zig rc`, then the ten translation units with
+It compiles `peppersnap.rc` with `zig rc`, then the eleven translation units with
 `zig c++ -target x86_64-windows-gnu`, and writes `build\PepperSnap_v<version>.exe`.
 
 ### Two rules that must not be broken
@@ -95,13 +99,41 @@ Verification here is **build-only**: compile it, confirm the build succeeds and
 the import table is clean. The GUI is smoke-tested by hand — there is no test
 harness and no test suite.
 
-One exception, and use it: `WebPEncode.cpp` stands alone, so it can be compiled
-into a throwaway program next to a decode step. Encode a known buffer, decode the
-bytes back through WIC's registered "Microsoft Webp Decoder", and compare every
-pixel. Nothing else in the codebase can be checked that cheaply, and a bitstream
-bug is invisible until the file will not open at all.
+Two exceptions, and use both:
 
-Two traps when running it locally:
+- **`WebPEncode.cpp`** stands alone, so it can be compiled into a throwaway
+  program next to a decode step. Encode a known buffer, decode the bytes back
+  through WIC's registered "Microsoft Webp Decoder", and compare every pixel.
+  A bitstream bug is invisible until the file will not open at all.
+- **`QrDecode.cpp`** has a self-test that runs in a few seconds and ends in a
+  pass or fail:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\tests\run-selftest.ps1
+  ```
+
+  It compiles the decoder into a console program, renders reference matrices
+  from `tests\qr_vectors.inc` into synthetic captures and checks the payload of
+  each, then the same for a 2 px-per-module code, a white-on-black one, a
+  rotated one, a keystoned one and two with a logo over the middle, plus five
+  negatives that must stay silent. **Run it after any change to `QrDecode.cpp`,
+  `QrTables.h` or the vectors** — a sampling or table bug that this misses shows
+  up as "the button did nothing" on a real screenshot, which is much harder to
+  read.
+
+  The reference matrices come from the independent `qrcode` npm encoder, not
+  from this decoder, and are checked in so the test needs no network and no npm.
+  Regenerating them is a deliberate act:
+
+  ```powershell
+  npm install qrcode@1.5.4 --no-save --prefix %TEMP%\qrgen
+  node tests\generate-vectors.js %TEMP%\qrgen\node_modules\qrcode tests\qr_vectors.inc
+  ```
+
+  Geometry cases look their vector up **by name**, so regenerating cannot point
+  a case at a different symbol without the test saying so.
+
+Two traps when running either locally:
 
 - **Quit a running PepperSnap first.** It holds the global hotkeys and the
   `Global\PepperSnap_TrayDaemon_Mutex`; a second instance just forwards its
@@ -655,8 +687,9 @@ a purely timestamp-based pattern would otherwise loop forever.
 
 ### The overlay leaves the screen before a heavy button does its work
 
-Copy, Pin, Quick save, Save as, Extract text, Translate on web and Search on web
-cut their bitmap out of daemon state in `RenderCroppedRegionBitmap()` and then
+Copy, Pin, Quick save, Save as, Extract text or QR code, Translate on web and
+Search on web cut their bitmap out of daemon state in
+`RenderCroppedRegionBitmap()` and then
 close the overlay. That render alone is about 100 ms on a full-screen custom-area
 selection (the crop clone plus the mosaic and highlighter passes), and the encode,
 the clipboard handoff, the file write and OCR add a few hundred more. With the
@@ -824,6 +857,93 @@ Three traps, all of which produced a file that Windows refused to decode:
   that is not full, which the decoder rejects. The builder raises the rarest
   symbols' weights and rebuilds instead, so every tree it emits is a real one.
 
+### A QR code is read by our own decoder, and it has to be
+
+The same story as WebP, one layer further out: **Windows cannot turn a bitmap
+into a QR payload.** `Windows.Devices.PointOfService.BarcodeScanner` is bound to a
+camera or scanner device, not to pixels; the Snipping Tool's QR reading is
+internal to that app; and a `BarcodeDetector` only exists inside Chromium, which
+would mean shipping WebView2 to read a link. Enumerating what is left gives
+nothing usable, so `QrDecode.cpp` implements the format: Otsu binarisation in both
+polarities, a 1:1:3:1:1 finder search, a homography fixed up by the alignment
+pattern, per-module sampling, format and version BCH, unmasking, de-interleaving,
+Reed–Solomon over GF(256), and the segment parser (numeric, alphanumeric, byte,
+Kanji via `MultiByteToWideChar(932)`, ECI, FNC1, structured append). Versions
+1–40, four EC levels, any rotation, keystone and white-on-black codes.
+
+Four things about it are load-bearing:
+
+- **It only answers yes when the whole symbol validates.** Format information, the
+  version block of a v7+ symbol, and every data block's Reed–Solomon check have to
+  agree. Anything less returns false, and the button falls through to OCR. That
+  strictness is the point: a half-read grid that returned garbage would replace a
+  working OCR result with nonsense, on a screenshot that never had a QR in it.
+- **It knows nothing about the app.** `DecodeQrFromBgra` takes plain BGRA pixels
+  and returns a UTF-8 string; `Ocr.cpp`'s `DecodeQrFromBitmap` is the one place
+  GDI+ meets it. Keep it that way, because that independence is what lets
+  `tests/run-selftest.ps1` exercise the real decoder without a window.
+- **The block tables are per block, not per symbol.** The encoder packages publish
+  total EC codewords for the symbol; the de-interleaver needs `total / blocks`,
+  which is what `QrTables.h` holds. The self-test compares both directions against
+  the reference, so a table copied wrong shows up immediately.
+- **Finder ordering is "the corner opposite the longest side".** The three
+  finders of a QR form a right angle and the hypotenuse runs between top-right and
+  bottom-left, so the point that is *not* on the longest side is top-left; the
+  cross product of its two legs then assigns the other two. Do not re-add an
+  angle or dot-product test — perpendicular legs give a dot of exactly 0, which
+  once threw away every valid triple.
+
+A capture is read QR-first because a screenshot of a code is a screenshot of *one
+thing*, and the payload is what was wanted; a code that does not validate costs
+one failed scan and the OCR path is unchanged. There is no setting: it is always
+on. The one visible consequence is that a photo of a QR containing ordinary words
+now yields the payload rather than the words OCR would have guessed at.
+
+Decoded text goes through the same `PublishExtractedText` as an OCR result — same
+clipboard, same `.txt` under the "Also save copied text" setting and the same
+`NextFreeCaptureStem` naming, same toast shape — so the two cannot drift apart.
+
+#### Finding the code in a busy capture is most of the work
+
+A screenshot of a code has three finders and little else; a full-screen capture of
+a document has tens of thousands of places that look like one. Three things carry
+that, and all three exist because of a measured failure:
+
+- **Candidates are collected into a grid, not a list.** A 4K page of regular text
+  matched the 1:1:3:1:1 window half a million times. A linear search per match
+  took seconds, and a list trimmed to a fixed size was worse: it dropped a
+  candidate the moment it appeared, so a real finder was re-created every other
+  row and never accumulated the hits that would rank it. `FinderCollector` keeps
+  one candidate per eight-pixel cell, so merging is a few array reads.
+- **The shape decides the ranking, not the hit count.** A finder is only seven
+  modules tall, so on a dense page its hit count loses to texture that is much
+  taller. `RankFinders` scores the outline of the 7×7 pattern at eight angles
+  (sixteen samples) and keeps the strongest sixty-four, then reads the full shape
+  for those and keeps twenty-four. On that 4K page the true finders scored 16 of
+  16 and only six of thirty-two thousand candidates reached 15.
+- **The module is scaled by the cosine of the angle tried.** The run scan can only
+  measure a module along the image's own axes, and a chord through a turned finder
+  is longer by `1/cos`, so a code rotated 37° scored 12 of 16 — below the texture —
+  until the cosine was divided back out at each angle.
+
+Measured with a full-screen capture, both polarities and every candidate ranked
+(`build\qr_selftest.exe` covers all this too):
+
+    region snip, any content            tens of ms
+    4K page of text, no code            ~330 ms
+    4K white noise, no code             ~540 ms
+    4K page of text, code at 3-6 px/module, 0-37°   ~220-260 ms, found
+
+The OCR path runs after the overlay is already gone, so the cost is the button
+taking a moment rather than the window freezing. Do not "optimise" the ranking
+away: without it a code embedded in a busy page is simply not found, which is the
+failure this replaced.
+
+The one accepted limit is a code with modules under about 2 px inside a dense
+page: at that size the outline cannot be sampled reliably, so it can rank below
+the texture and the button falls through to OCR. Cropped to the code itself —
+which is what a capture of a code is — it reads fine.
+
 
 ### Don't commit build output
 
@@ -849,24 +969,31 @@ megabyte of media is a megabyte on every future clone.
 1. `Ctrl + Print Screen` → region capture; the overlay opens.
 2. Draw with each tool; undo/redo; copy; save in each format.
 3. Pin an image (`Alt + Print Screen`); move, resize and scale it.
-4. OCR: copy text out of a screenshot.
-5. Options → rebind a shortcut; confirm the new key works *and* the old one is gone.
-6. Tray → "Launch at Windows startup" on; confirm
+4. *Extract text or QR code*: copy text out of a screenshot of a document — it
+   should reach the clipboard with the toast `OCR text copied to clipboard`.
+5. QR: snip a QR code (a web page, a phone screen, a photo of a poster) and press
+   *Extract text or QR code*; the clipboard should hold the link or text the code
+   carries, the toast should say `QR code copied to clipboard`, and with "Also
+   save copied text" on the `.txt` should hold the same payload. Try a
+   white-on-black code and one at a slight angle. A screenshot of text must still
+   give the text, and a capture with neither must say `Nothing to extract`.
+6. Options → rebind a shortcut; confirm the new key works *and* the old one is gone.
+7. Tray → "Launch at Windows startup" on; confirm
    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has a `PepperSnap`
    value. Turn it off; confirm the value is gone. Quit PepperSnap, then start it
    from a shortcut: the UAC prompt should appear, and declining it should still
    start the app unelevated. With PepperSnap already running, a second launch
    should show **no** prompt and should snip.
-7. Options → "Restore everything to default"; confirm "Run as administrator" is
+8. Options → "Restore everything to default"; confirm "Run as administrator" is
    still checked afterwards.
-8. Type into a text box at each S / M / L / XL size, over both a light and a dark
+9. Type into a text box at each S / M / L / XL size, over both a light and a dark
    part of the screen: the outline should hug the glyphs, stay open in the
    counters of `o`, `e`, `a` and `4`, follow the text colour (black behind the
    bright swatches, white behind black), and look the same in the saved file as
    it did in the overlay.
-9. In a custom-area session, click Copy, Pin, Quick save, Extract text and Close:
-   the overlay should leave on the click, with the toast, pin or file following a
-   moment later — no frozen toolbar in between.
+10. In a custom-area session, click Copy, Pin, Quick save, Extract text or QR code
+    and Close: the overlay should leave on the click, with the toast, pin or file
+    following a moment later — no frozen toolbar in between.
 
 ## Release
 

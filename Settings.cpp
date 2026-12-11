@@ -2455,7 +2455,7 @@ static void ShowCustomizeKeysModal(HWND hParentOptWnd, OptionsDlgState* optSt) {
     addActRow(DBTN_ACT_REDO,             false, L"Redo",                          &ck.hkActRedo,          { MOD_CONTROL, 'Y' });
     addActRow(DBTN_ACT_CLEAR,            false, L"Clear all annotations",         &ck.hkActClear,         { MOD_CONTROL, 'D' });
     addActRow(DBTN_ACT_PIN,              false, L"Pin on top",                    &ck.hkActPin,           { 0, 0 });
-    addActRow(DBTN_ACT_OCR,              false, L"Extract text with OCR",         &ck.hkActOcr,           { 0, 0 });
+    addActRow(DBTN_ACT_OCR,              false, L"Extract text or QR code",       &ck.hkActOcr,           { 0, 0 });
     addActRow(DBTN_ACT_SAVE_AS,          false, L"Save as JPG/PNG/WEBP/BMP",      &ck.hkActSaveAs,        { MOD_CONTROL | MOD_SHIFT, 'S' });
     addActRow(DBTN_ACT_SAVE,             false, L"Quick save",                    &ck.hkActSave,          { MOD_CONTROL, 'S' });
     addActRow(DBTN_ACT_COPY,             true,  L"Copy to clipboard",             &ck.hkActCopy,          { MOD_CONTROL, 'C' });
