@@ -152,8 +152,22 @@ void HidePinnedBubbleTooltip() {
     }
 }
 
-void ShowPinnedBubbleTooltip(HWND hPinWnd, const DockButton& b) {
-    if (!hPinWnd || b.tooltip.empty()) {
+// One bubble, drawn into a layered pop-up window. The dock-button bubble and the
+// "hover the image" help bubble differ only in their text, where the tail points
+// and the accent colour of the trailing lines - so they are one function with a
+// spec, and their placement numbers cannot drift apart.
+struct PinBubbleSpec {
+    std::vector<std::wstring> lines;
+    int accentFromLine = -1;      // lines from this index on use the accent colour (-1 = none)
+    HMONITOR monitor = nullptr;   // whose work area the bubble must stay inside
+    int anchorX = 0;              // screen X the tail points at
+    int belowTopY = 0;            // window top edge when the bubble goes below the anchor
+    int aboveBottomY = 0;         // window bottom edge when it goes above the anchor
+    int belowMargin = 0;          // room required under the bubble before "below" is chosen
+};
+
+static void ShowPinBubble(const PinBubbleSpec& spec) {
+    if (spec.lines.empty()) {
         HidePinnedBubbleTooltip();
         return;
     }
@@ -182,17 +196,7 @@ void ShowPinnedBubbleTooltip(HWND hPinWnd, const DockButton& b) {
     FontFamily ff(L"Segoe UI");
     Font tipFont(&ff, 11.5f, FontStyleBold, UnitPixel);
 
-    std::vector<std::wstring> lines;
-    size_t start = 0;
-    while (start <= b.tooltip.size()) {
-        size_t nl = b.tooltip.find(L'\n', start);
-        if (nl == std::wstring::npos) {
-            lines.push_back(b.tooltip.substr(start));
-            break;
-        }
-        lines.push_back(b.tooltip.substr(start, nl - start));
-        start = nl + 1;
-    }
+    const std::vector<std::wstring>& lines = spec.lines;
 
     float maxLineW = 0.0f;
     {
@@ -211,172 +215,13 @@ void ShowPinnedBubbleTooltip(HWND hPinWnd, const DockButton& b) {
     int totalW = bw + 4;
     int totalH = bh + tailH + 4;
 
-    POINT ptTopLeft = { b.rect.left, b.rect.top };
-    POINT ptBotRight = { b.rect.right, b.rect.bottom };
-    ClientToScreen(hPinWnd, &ptTopLeft);
-    ClientToScreen(hPinWnd, &ptBotRight);
+    RECT rcScreen = GetPinnedMonitorWorkArea(spec.monitor);
 
-    int btnMidX = (ptTopLeft.x + ptBotRight.x) / 2;
-    HMONITOR hMon = MonitorFromWindow(hPinWnd, MONITOR_DEFAULTTONEAREST);
-    RECT rcScreen = GetPinnedMonitorWorkArea(hMon);
-
-    // Prefer placing pop-up bubble below the pin toolbar unless near the bottom/taskbar
-    bool placeBelow = (ptBotRight.y + totalH + 4 <= rcScreen.bottom);
-    int winX = std::max((int)rcScreen.left + 6, std::min((int)rcScreen.right - totalW - 6, btnMidX - totalW / 2));
-    int winY = placeBelow ? (ptBotRight.y + 2) : (ptTopLeft.y - totalH - 2);
-    float localMidX = (float) std::max(10, std::min(totalW - 10, btnMidX - winX));
-
-    BITMAPINFO bmi = {0};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = totalW;
-    bmi.bmiHeader.biHeight = -totalH;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-    void* pvBits = nullptr;
-    HDC memDC = CreateCompatibleDC(hScreen);
-    HBITMAP hBmp = CreateDIBSection(hScreen, &bmi, DIB_RGB_COLORS, &pvBits, nullptr, 0);
-    if (memDC && hBmp && pvBits) {
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-        memset(pvBits, 0, (size_t)totalW * (size_t)totalH * sizeof(DWORD));
-        {
-            Graphics g(memDC);
-            g.SetSmoothingMode(SmoothingModeAntiAlias);
-            g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
-
-            float rx = 2.0f;
-            float ry = placeBelow ? (float)tailH : 2.0f;
-            float rw = (float)bw;
-            float rh = (float)bh;
-
-            PointF tail[3];
-            if (placeBelow) {
-                tail[0] = PointF(localMidX, 1.0f);
-                tail[1] = PointF(localMidX - 5.5f, ry + 1.0f);
-                tail[2] = PointF(localMidX + 5.5f, ry + 1.0f);
-            } else {
-                tail[0] = PointF(localMidX, ry + rh + (float)tailH - 1.0f);
-                tail[1] = PointF(localMidX - 5.5f, ry + rh - 1.0f);
-                tail[2] = PointF(localMidX + 5.5f, ry + rh - 1.0f);
-            }
-
-            SolidBrush bubbleBg(Color(248, 15, 23, 42));
-            Pen bubbleBorder(Color(255, 239, 68, 68), 1.4f);
-            g.FillPolygon(&bubbleBg, tail, 3);
-            g.FillRectangle(&bubbleBg, rx, ry, rw, rh);
-            g.DrawRectangle(&bubbleBorder, rx, ry, rw, rh);
-
-            StringFormat sf;
-            sf.SetAlignment(StringAlignmentCenter);
-            sf.SetLineAlignment(StringAlignmentCenter);
-            SolidBrush textBr(Color(255, 248, 250, 252));
-            for (size_t i = 0; i < lines.size(); ++i) {
-                RectF lineRc(rx, ry + 4.0f + (float)i * 18.0f, rw, 18.0f);
-                g.DrawString(lines[i].c_str(), -1, &tipFont, lineRc, &sf, &textBr);
-            }
-        }
-        GdiFlush();
-        DWORD* pxBuf = (DWORD*)pvBits;
-        size_t totalPx = (size_t)totalW * (size_t)totalH;
-        for (size_t idx = 0; idx < totalPx; ++idx) {
-            DWORD p = pxBuf[idx];
-            if ((p >> 24) == 0 && (p & 0x00FFFFFFu) != 0) {
-                DWORD rCh = ((p >> 16) & 0xFFu) * 248u / 255u;
-                DWORD gCh = ((p >> 8) & 0xFFu) * 248u / 255u;
-                DWORD bCh = (p & 0xFFu) * 248u / 255u;
-                pxBuf[idx] = (248u << 24) | (rCh << 16) | (gCh << 8) | bCh;
-            }
-        }
-
-        POINT ptSrc = { 0, 0 };
-        POINT ptDst = { winX, winY };
-        SIZE szWnd = { totalW, totalH };
-        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-        UpdateLayeredWindow(g_hPinTooltipWnd, hScreen, &ptDst, &szWnd, memDC, &ptSrc, 0, &bf, ULW_ALPHA);
-        SetWindowPos(g_hPinTooltipWnd, HWND_TOPMOST, winX, winY, totalW, totalH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-
-        SelectObject(memDC, oldBmp);
-    }
-    if (hBmp) DeleteObject(hBmp);
-    if (memDC) DeleteDC(memDC);
-    ReleaseDC(nullptr, hScreen);
-}
-
-static void ShowPinnedImageHoverTooltip(HWND hPinWnd, const PinnedWindowData* data, POINT ptCursorScreen) {
-    if (!hPinWnd || !data) {
-        HidePinnedBubbleTooltip();
-        return;
-    }
-    bool isAnim = (data->animFrames.size() > 1);
-    std::vector<const wchar_t*> lines = {
-        data->hideToolbar ? L"Double-click to show toolbar" : L"Double-click to hide toolbar",
-        L"Double right-click to close",
-        L"Scroll to resize",
-        L"Middle-click to reset size",
-        L"Ctrl + middle-click",
-        L"to reset position"
-    };
-    if (data->isSelected) {
-        lines.push_back(L"Ctrl + click to deselect");
-    } else {
-        lines.push_back(L"Ctrl + click to");
-        lines.push_back(L"multi-select (drag together)");
-    }
-    if (isAnim) {
-        lines.push_back(data->animPaused ? L"Alt + click to play" : L"Alt + click to pause");
-    }
-    int shiftStartIdx = (int)lines.size();
-    lines.push_back(L"Hold Shift + action / key");
-    lines.push_back(L"to apply to all pinned images");
-    int lineCount = (int)lines.size();
-    static bool s_tipReg = false;
-    if (!s_tipReg) {
-        WNDCLASSEXW wc = { sizeof(WNDCLASSEXW) };
-        wc.lpfnWndProc = DefWindowProcW;
-        wc.hInstance = g_Daemon.hInst;
-        wc.lpszClassName = L"PepperSnapPinBubbleTipWnd";
-        RegisterClassExW(&wc);
-        s_tipReg = true;
-    }
-    if (!g_hPinTooltipWnd || !IsWindow(g_hPinTooltipWnd)) {
-        g_hPinTooltipWnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
-            L"PepperSnapPinBubbleTipWnd", L"",
-            WS_POPUP, 0, 0, 1, 1,
-            nullptr, nullptr, g_Daemon.hInst, nullptr
-        );
-    }
-    if (!g_hPinTooltipWnd) return;
-
-    HDC hScreen = GetDC(nullptr);
-    if (!hScreen) return;
-
-    FontFamily ff(L"Segoe UI");
-    Font tipFont(&ff, 11.5f, FontStyleBold, UnitPixel);
-    float maxLineW = 0.0f;
-    {
-        Graphics gMeasure(hScreen);
-        gMeasure.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
-        for (int i = 0; i < lineCount; ++i) {
-            RectF measured;
-            gMeasure.MeasureString(lines[i], -1, &tipFont, PointF(0, 0), &measured);
-            if (measured.Width > maxLineW) maxLineW = measured.Width;
-        }
-    }
-
-    int bw = (int)std::ceil(maxLineW) + 18;
-    int bh = 8 + lineCount * 18;
-    int tailH = 7;
-    int totalW = bw + 4;
-    int totalH = bh + tailH + 4;
-
-    HMONITOR hMon = MonitorFromPoint(ptCursorScreen, MONITOR_DEFAULTTONEAREST);
-    RECT rcScreen = GetPinnedMonitorWorkArea(hMon);
-
-    bool placeBelow = (ptCursorScreen.y + 18 + totalH <= rcScreen.bottom);
-    int winX = std::max((int)rcScreen.left + 6, std::min((int)rcScreen.right - totalW - 6, (int)ptCursorScreen.x - totalW / 2));
-    int winY = placeBelow ? (ptCursorScreen.y + 18) : (ptCursorScreen.y - totalH - 8);
-    float localMidX = (float)std::max(10, std::min(totalW - 10, (int)ptCursorScreen.x - winX));
+    // Prefer placing pop-up bubble below the anchor unless near the bottom/taskbar
+    bool placeBelow = (spec.belowTopY + totalH + spec.belowMargin <= rcScreen.bottom);
+    int winX = std::max((int)rcScreen.left + 6, std::min((int)rcScreen.right - totalW - 6, spec.anchorX - totalW / 2));
+    int winY = placeBelow ? spec.belowTopY : (spec.aboveBottomY - totalH);
+    float localMidX = (float)std::max(10, std::min(totalW - 10, spec.anchorX - winX));
 
     BITMAPINFO bmi = {0};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -423,9 +268,10 @@ static void ShowPinnedImageHoverTooltip(HWND hPinWnd, const PinnedWindowData* da
             sf.SetLineAlignment(StringAlignmentCenter);
             SolidBrush textBr(Color(255, 248, 250, 252));
             SolidBrush accentBr(Color(255, 252, 165, 165));
-            for (int i = 0; i < lineCount; ++i) {
-                RectF lineRc(rx, ry + 4.0f + i * 18.0f, rw, 18.0f);
-                g.DrawString(lines[i], -1, &tipFont, lineRc, &sf, (i >= shiftStartIdx) ? &accentBr : &textBr);
+            for (size_t i = 0; i < lines.size(); ++i) {
+                const bool accent = spec.accentFromLine >= 0 && (int)i >= spec.accentFromLine;
+                RectF lineRc(rx, ry + 4.0f + (float)i * 18.0f, rw, 18.0f);
+                g.DrawString(lines[i].c_str(), -1, &tipFont, lineRc, &sf, accent ? &accentBr : &textBr);
             }
         }
         GdiFlush();
@@ -453,6 +299,68 @@ static void ShowPinnedImageHoverTooltip(HWND hPinWnd, const PinnedWindowData* da
     if (hBmp) DeleteObject(hBmp);
     if (memDC) DeleteDC(memDC);
     ReleaseDC(nullptr, hScreen);
+}
+
+void ShowPinnedBubbleTooltip(HWND hPinWnd, const DockButton& b) {
+    if (!hPinWnd || b.tooltip.empty()) {
+        HidePinnedBubbleTooltip();
+        return;
+    }
+    PinBubbleSpec spec;
+    size_t start = 0;
+    while (start <= b.tooltip.size()) {
+        size_t nl = b.tooltip.find(L'\n', start);
+        if (nl == std::wstring::npos) {
+            spec.lines.push_back(b.tooltip.substr(start));
+            break;
+        }
+        spec.lines.push_back(b.tooltip.substr(start, nl - start));
+        start = nl + 1;
+    }
+    POINT ptTopLeft = { b.rect.left, b.rect.top };
+    POINT ptBotRight = { b.rect.right, b.rect.bottom };
+    ClientToScreen(hPinWnd, &ptTopLeft);
+    ClientToScreen(hPinWnd, &ptBotRight);
+    spec.monitor      = MonitorFromWindow(hPinWnd, MONITOR_DEFAULTTONEAREST);
+    spec.anchorX      = (ptTopLeft.x + ptBotRight.x) / 2;
+    spec.belowTopY    = ptBotRight.y + 2;
+    spec.aboveBottomY = ptTopLeft.y - 2;
+    spec.belowMargin  = 2;
+    ShowPinBubble(spec);
+}
+
+static void ShowPinnedImageHoverTooltip(HWND hPinWnd, const PinnedWindowData* data, POINT ptCursorScreen) {
+    if (!hPinWnd || !data) {
+        HidePinnedBubbleTooltip();
+        return;
+    }
+    PinBubbleSpec spec;
+    spec.lines = {
+        data->hideToolbar ? L"Double-click to show toolbar" : L"Double-click to hide toolbar",
+        L"Double right-click to close",
+        L"Scroll to resize",
+        L"Middle-click to reset size",
+        L"Ctrl + middle-click",
+        L"to reset position"
+    };
+    if (data->isSelected) {
+        spec.lines.push_back(L"Ctrl + click to deselect");
+    } else {
+        spec.lines.push_back(L"Ctrl + click to");
+        spec.lines.push_back(L"multi-select (drag together)");
+    }
+    if (data->animFrames.size() > 1) {
+        spec.lines.push_back(data->animPaused ? L"Alt + click to play" : L"Alt + click to pause");
+    }
+    spec.accentFromLine = (int)spec.lines.size();   // the two Shift lines are drawn in the accent colour
+    spec.lines.push_back(L"Hold Shift + action / key");
+    spec.lines.push_back(L"to apply to all pinned images");
+    spec.monitor      = MonitorFromPoint(ptCursorScreen, MONITOR_DEFAULTTONEAREST);
+    spec.anchorX      = ptCursorScreen.x;
+    spec.belowTopY    = ptCursorScreen.y + 18;
+    spec.aboveBottomY = ptCursorScreen.y - 8;
+    spec.belowMargin  = 0;
+    ShowPinBubble(spec);
 }
 
 void EnsurePinnedWindowCache(PinnedWindowData* data, int imgW, int imgH, bool highQuality) {
