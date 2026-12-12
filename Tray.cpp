@@ -143,6 +143,7 @@ struct UpdateCheckPayload {
 struct UpdateCheckJob {
     bool manual = false;
     std::wstring repo;
+    HWND tray = nullptr;   // where the result is posted
 };
 
 long long PepperSnapDaemon::GetUpdateIntervalSeconds(UpdateCheckInterval iv) {
@@ -483,8 +484,9 @@ static DWORD WINAPI UpdateCheckWorkerThread(LPVOID lpParam) {
         }
     }
 
-    if (g_Daemon.hTrayWnd && IsWindow(g_Daemon.hTrayWnd) &&
-        PostMessageW(g_Daemon.hTrayWnd, WM_UPDATE_CHECK_RESULT, 0, (LPARAM)result.get())) {
+    const HWND tray = job ? job->tray : nullptr;
+    if (tray && IsWindow(tray) &&
+        PostMessageW(tray, WM_UPDATE_CHECK_RESULT, 0, (LPARAM)result.get())) {
         result.release();
     } else {
         g_Daemon.isCheckingUpdate = false;
@@ -498,6 +500,7 @@ void PepperSnapDaemon::CheckForUpdatesAsync(bool manualUserTrigger) {
 
     std::unique_ptr<UpdateCheckJob> job(new UpdateCheckJob());
     job->manual = manualUserTrigger;
+    job->tray = hTrayWnd;
     job->repo = IsValidGithubRepoSlug(updateGithubRepo)
         ? updateGithubRepo
         : std::wstring(DEFAULT_GITHUB_REPO);
