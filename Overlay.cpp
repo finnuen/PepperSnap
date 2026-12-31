@@ -136,6 +136,13 @@ static float AnnotationFontSize(float strokeWidth) {
     return std::max(10.0f, strokeWidth * 3.8f + 6.0f);
 }
 
+// Distance between two lines of a text box. Drawn, measured, committed and
+// click-mapped through this one function, so the line pitch cannot disagree
+// between what is painted and where a click puts the caret.
+static float AnnotationLineStep(float fontSize) {
+    return fontSize * 1.22f;
+}
+
 // The outline is picked from the fill rather than exposed as a setting, which is
 // what made the earlier Text style window inconvenient. Black is the shipped
 // look for every swatch except black itself, which needs the light border to
@@ -992,7 +999,7 @@ void PepperSnapDaemon::DrawVectorAnnotation(Graphics& g, const Annotation& ann, 
 
         case OverlayTool::TextBox: {
             float fSize = AnnotationFontSize(ann.strokeWidth);
-            float lineStep = fSize * 1.32f;
+            float lineStep = AnnotationLineStep(fSize);
             FontFamily ff(AnnotationFontFace());
             Font font(&ff, fSize, kAnnotationFontStyle, UnitPixel);
             const StringFormat* typoSf = StringFormat::GenericTypographic();
@@ -1301,7 +1308,7 @@ void PepperSnapDaemon::CommitActiveTextBox() {
     if (!editingTextAnn.text.empty()) {
         PushUndo();
         float fSize = AnnotationFontSize(editingTextAnn.strokeWidth);
-        float lineStep = fSize * 1.32f;
+        float lineStep = AnnotationLineStep(fSize);
         FontFamily ff(AnnotationFontFace());
         Font font(&ff, fSize, kAnnotationFontStyle, UnitPixel);
         HDC hdc = GetDC(nullptr);
@@ -1332,7 +1339,7 @@ RECT PepperSnapDaemon::GetEditingTextBoxRect() const {
     float bx = std::min(editingTextAnn.startPt.x, editingTextAnn.endPt.x);
     float by = std::min(editingTextAnn.startPt.y, editingTextAnn.endPt.y);
     float fSize = AnnotationFontSize(editingTextAnn.strokeWidth);
-    float lineStep = fSize * 1.32f;
+    float lineStep = AnnotationLineStep(fSize);
     FontFamily ff(AnnotationFontFace());
     Font font(&ff, fSize, kAnnotationFontStyle, UnitPixel);
     HDC hdc = GetDC(nullptr);
@@ -1365,7 +1372,7 @@ size_t PepperSnapDaemon::HitTestTextBoxIndex(int mouseX, int mouseY) const {
     float bx = std::min(editingTextAnn.startPt.x, editingTextAnn.endPt.x);
     float by = std::min(editingTextAnn.startPt.y, editingTextAnn.endPt.y);
     float fSize = AnnotationFontSize(editingTextAnn.strokeWidth);
-    float lineStep = fSize * 1.32f;
+    float lineStep = AnnotationLineStep(fSize);
 
     std::vector<std::pair<size_t, std::wstring>> lines;
     size_t start = 0;
@@ -3395,7 +3402,7 @@ void PepperSnapDaemon::BuildDockedHUD() {
     const wchar_t* colorNames[5] = {
         L"Red (#EF4444)",
         L"Green (#22C55E)",
-        L"Blue (#3B82F6)",
+        L"Yellow (#FACC15)",
         L"White (#FFFFFF)",
         L"Black (#000000)"
     };

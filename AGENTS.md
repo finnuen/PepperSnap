@@ -180,12 +180,15 @@ Calibri Light is the annotation face, the S / M / L / XL buttons set a text box'
 *stroke width* and the type size is derived from it, and the glyph outline is
 chosen from the fill colour rather than exposed as a setting — the earlier "Text
 style" window that did expose it was pulled back out as inconvenient. The rules
-live in five helpers at the top of `Overlay.cpp` (`AnnotationFontFace`,
-`kAnnotationFontStyle`, `AnnotationFontSize`, `AnnotationOutlineColor`,
-`AnnotationOutlineWidth`), and they are there because the size formula used to be
-hand-copied into five separate call sites; a text box is drawn, measured, hit-
-tested and exported by four different functions, and any of them drifting away
-from the others shows up as a caret that sits off the glyphs.
+live in six helpers at the top of `Overlay.cpp` (`AnnotationFontFace`,
+`kAnnotationFontStyle`, `AnnotationFontSize`, `AnnotationLineStep`,
+`AnnotationOutlineColor`, `AnnotationOutlineWidth`), and they are there because the
+size formula used to be hand-copied into five separate call sites; a text box is
+drawn, measured, hit-tested and exported by four different functions, and any of
+them drifting away from the others shows up as a caret that sits off the glyphs.
+The line step (`1.22 ×` the type size) is in that list for the same reason: the
+drawing, the committed box height, the edit-box rect and the click-to-caret hit
+test all have to use the one function.
 
 Three things about it are not obvious:
 

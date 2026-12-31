@@ -26,7 +26,7 @@ public:
     std::wstring pendingEditFile;
     std::wstring pendingSearchFile;
 
-    static constexpr const wchar_t* APP_VERSION = L"4.63";
+    static constexpr const wchar_t* APP_VERSION = L"4.64";
     static constexpr const wchar_t* DEFAULT_GITHUB_REPO = L"finnuen/PepperSnap";
 
     // Configuration (Desktop default, PNG default for custom area & copy, JPEG for fullscreen, unified Options modal)
@@ -735,7 +735,7 @@ public:
     std::vector<Color> palette = {
         Color(255, 239, 68, 68),   // Red #EF4444
         Color(255, 34, 197, 94),   // Green #22C55E
-        Color(255, 59, 130, 246),  // Blue #3B82F6
+        Color(255, 250, 204, 21),  // Yellow #FACC15
         Color(255, 255, 255, 255), // White #FFFFFF
         Color(255, 0, 0, 0)        // Black #000000
     };

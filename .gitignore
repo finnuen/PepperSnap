@@ -10,3 +10,4 @@ build/
 .vs/
 node_modules/
 .aistudio/
+RELEASENOTE.md
