@@ -140,7 +140,7 @@ static float AnnotationFontSize(float strokeWidth) {
 // click-mapped through this one function, so the line pitch cannot disagree
 // between what is painted and where a click puts the caret.
 static float AnnotationLineStep(float fontSize) {
-    return fontSize * 1.22f;
+    return fontSize * 1.12f;
 }
 
 // The outline is picked from the fill rather than exposed as a setting, which is
@@ -1047,7 +1047,7 @@ void PepperSnapDaemon::DrawVectorAnnotation(Graphics& g, const Annotation& ann, 
                 bool blinkOn = ((GetTickCount() / 450) % 2) == 0;
                 if (blinkOn) {
                     Pen caretPen(Color(255, 56, 189, 248), 2.0f);
-                    g.DrawLine(&caretPen, bx, by, bx, by + fSize * 1.18f);
+                    g.DrawLine(&caretPen, bx, by, bx, by + lineStep);
                 }
                 break;
             }
@@ -1109,7 +1109,7 @@ void PepperSnapDaemon::DrawVectorAnnotation(Graphics& g, const Annotation& ann, 
                     float cx = bx + MeasureMonoPrefixWidth(g, font, lines[caretLine].second, caretCol);
                     float cy = by + (float)caretLine * lineStep;
                     Pen caretPen(Color(255, 56, 189, 248), 2.0f);
-                    g.DrawLine(&caretPen, cx, cy, cx, cy + fSize * 1.18f);
+                    g.DrawLine(&caretPen, cx, cy, cx, cy + lineStep);
                 }
             }
             break;
