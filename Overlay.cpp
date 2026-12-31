@@ -140,7 +140,7 @@ static float AnnotationFontSize(float strokeWidth) {
 // click-mapped through this one function, so the line pitch cannot disagree
 // between what is painted and where a click puts the caret.
 static float AnnotationLineStep(float fontSize) {
-    return fontSize * 1.12f;
+    return fontSize * 1.10f;
 }
 
 // The outline is picked from the fill rather than exposed as a setting, which is

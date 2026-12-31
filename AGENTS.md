@@ -186,7 +186,7 @@ live in six helpers at the top of `Overlay.cpp` (`AnnotationFontFace`,
 size formula used to be hand-copied into five separate call sites; a text box is
 drawn, measured, hit-tested and exported by four different functions, and any of
 them drifting away from the others shows up as a caret that sits off the glyphs.
-The line step (`1.12 ×` the type size) is in that list for the same reason: the
+The line step (`1.10 ×` the type size) is in that list for the same reason: the
 drawing, the committed box height, the edit-box rect and the click-to-caret hit
 test all have to use the one function.
 
